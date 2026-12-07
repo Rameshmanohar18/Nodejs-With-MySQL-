@@ -5,6 +5,7 @@ const { logAudit } = require('./audit.service');
 const PRODUCT_SELECT = `
   SELECT
     p.product_id AS productId,
+    p.organization_id AS organizationId,
     p.product_name AS productName,
     p.category_id AS categoryId,
     c.category_name AS category,
@@ -19,12 +20,9 @@ const PRODUCT_SELECT = `
   INNER JOIN categories c ON p.category_id = c.category_id
 `;
 
-/**
- * Lists non-deleted products with category, search, and pagination.
- */
-async function getProducts({ page = 1, limit = 20, offset = 0, categoryId, category, search }) {
-  const conditions = ['p.deleted_at IS NULL'];
-  const params = [];
+async function getProducts(organizationId, { page = 1, limit = 20, offset = 0, categoryId, category, search }) {
+  const conditions = ['p.organization_id = ?', 'p.deleted_at IS NULL'];
+  const params = [Number(organizationId)];
 
   if (categoryId !== undefined) {
     conditions.push('p.category_id = ?');
@@ -58,22 +56,14 @@ async function getProducts({ page = 1, limit = 20, offset = 0, categoryId, categ
 
   return {
     products: rows.map((r) => ({ ...r, isActive: Boolean(r.isActive) })),
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit) || 1
-    }
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 1 }
   };
 }
 
-/**
- * Fetches a single product by ID.
- */
-async function getProductById(productId) {
+async function getProductById(organizationId, productId) {
   const [rows] = await pool.execute(
-    `${PRODUCT_SELECT} WHERE p.product_id = ? AND p.deleted_at IS NULL`,
-    [Number(productId)]
+    `${PRODUCT_SELECT} WHERE p.product_id = ? AND p.organization_id = ? AND p.deleted_at IS NULL`,
+    [Number(productId), Number(organizationId)]
   );
   if (rows.length === 0) {
     throw new AppError(404, `Product with id ${productId} not found.`);
@@ -81,10 +71,8 @@ async function getProductById(productId) {
   return { ...rows[0], isActive: Boolean(rows[0].isActive) };
 }
 
-/**
- * Creates a product and logs initial opening stock in inventory_transactions atomically.
- */
 async function createProduct(
+  organizationId,
   { productName, categoryId, sku, price, stockQuantity = 0, reorderLevel = 10, isActive = true },
   actorUserId = null,
   ipAddress = null
@@ -93,10 +81,19 @@ async function createProduct(
   try {
     await connection.beginTransaction();
 
+    const [catRows] = await connection.execute(
+      'SELECT category_id FROM categories WHERE category_id = ? AND organization_id = ?',
+      [Number(categoryId), Number(organizationId)]
+    );
+    if (catRows.length === 0) {
+      throw new AppError(400, `Category with id ${categoryId} not found in your organization.`);
+    }
+
     const [result] = await connection.execute(
-      `INSERT INTO products (product_name, category_id, sku, price, stock_quantity, reorder_level, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO products (organization_id, product_name, category_id, sku, price, stock_quantity, reorder_level, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
+        Number(organizationId),
         productName.trim(),
         Number(categoryId),
         sku.trim().toUpperCase(),
@@ -111,14 +108,15 @@ async function createProduct(
     if (Number(stockQuantity) > 0) {
       await connection.execute(
         `INSERT INTO inventory_transactions
-         (product_id, user_id, transaction_type, quantity_change, previous_stock, new_stock, reference_type, reference_id, notes)
-         VALUES (?, ?, 'IN', ?, 0, ?, 'OPENING_STOCK', ?, 'Initial stock on product creation')`,
-        [productId, actorUserId, Number(stockQuantity), Number(stockQuantity), productId]
+         (organization_id, product_id, user_id, transaction_type, quantity_change, previous_stock, new_stock, reference_type, reference_id, notes)
+         VALUES (?, ?, ?, 'IN', ?, 0, ?, 'OPENING_STOCK', ?, 'Initial stock on product creation')`,
+        [Number(organizationId), productId, actorUserId, Number(stockQuantity), Number(stockQuantity), productId]
       );
     }
 
     await logAudit(
       {
+        organizationId,
         userId: actorUserId,
         action: 'CREATE',
         entityType: 'product',
@@ -130,7 +128,7 @@ async function createProduct(
     );
 
     await connection.commit();
-    return getProductById(productId);
+    return getProductById(organizationId, productId);
   } catch (err) {
     await connection.rollback();
     throw err;
@@ -139,11 +137,18 @@ async function createProduct(
   }
 }
 
-/**
- * Updates product metadata/price (stock adjustments use adjustProductStock for audit integrity).
- */
-async function updateProduct(productId, payload, actorUserId = null, ipAddress = null) {
-  await getProductById(productId);
+async function updateProduct(organizationId, productId, payload, actorUserId = null, ipAddress = null) {
+  await getProductById(organizationId, productId);
+
+  if (payload.categoryId !== undefined) {
+    const [catRows] = await pool.execute(
+      'SELECT category_id FROM categories WHERE category_id = ? AND organization_id = ?',
+      [Number(payload.categoryId), Number(organizationId)]
+    );
+    if (catRows.length === 0) {
+      throw new AppError(400, `Category with id ${payload.categoryId} not found in your organization.`);
+    }
+  }
 
   const fieldMap = {
     productName: 'product_name',
@@ -171,13 +176,14 @@ async function updateProduct(productId, payload, actorUserId = null, ipAddress =
     throw new AppError(400, 'No valid product fields provided for update.');
   }
 
-  values.push(Number(productId));
+  values.push(Number(productId), Number(organizationId));
   await pool.execute(
-    `UPDATE products SET ${setClauses.join(', ')} WHERE product_id = ? AND deleted_at IS NULL`,
+    `UPDATE products SET ${setClauses.join(', ')} WHERE product_id = ? AND organization_id = ? AND deleted_at IS NULL`,
     values
   );
 
   await logAudit({
+    organizationId,
     userId: actorUserId,
     action: 'UPDATE',
     entityType: 'product',
@@ -186,13 +192,11 @@ async function updateProduct(productId, payload, actorUserId = null, ipAddress =
     ipAddress
   });
 
-  return getProductById(productId);
+  return getProductById(organizationId, productId);
 }
 
-/**
- * Adjusts product stock transactionally with row-level lock and prevents negative stock.
- */
 async function adjustProductStock(
+  organizationId,
   productId,
   { transactionType, quantity, notes = null },
   actorUserId = null,
@@ -205,9 +209,9 @@ async function adjustProductStock(
     const [rows] = await connection.execute(
       `SELECT product_id, product_name, stock_quantity
        FROM products
-       WHERE product_id = ? AND deleted_at IS NULL
+       WHERE product_id = ? AND organization_id = ? AND deleted_at IS NULL
        FOR UPDATE`,
-      [Number(productId)]
+      [Number(productId), Number(organizationId)]
     );
 
     if (rows.length === 0) {
@@ -228,7 +232,6 @@ async function adjustProductStock(
       quantityChange = -qty;
       newStock = previousStock - qty;
     } else {
-      // ADJUSTMENT sets exact target stock level (non-negative)
       newStock = qty;
       quantityChange = newStock - previousStock;
     }
@@ -240,16 +243,17 @@ async function adjustProductStock(
       );
     }
 
-    await connection.execute('UPDATE products SET stock_quantity = ? WHERE product_id = ?', [
-      newStock,
-      Number(productId)
-    ]);
+    await connection.execute(
+      'UPDATE products SET stock_quantity = ? WHERE product_id = ? AND organization_id = ?',
+      [newStock, Number(productId), Number(organizationId)]
+    );
 
     const [txResult] = await connection.execute(
       `INSERT INTO inventory_transactions
-       (product_id, user_id, transaction_type, quantity_change, previous_stock, new_stock, reference_type, reference_id, notes)
-       VALUES (?, ?, ?, ?, ?, ?, 'MANUAL_ADJUSTMENT', ?, ?)`,
+       (organization_id, product_id, user_id, transaction_type, quantity_change, previous_stock, new_stock, reference_type, reference_id, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'MANUAL_ADJUSTMENT', ?, ?)`,
       [
+        Number(organizationId),
         Number(productId),
         actorUserId,
         transactionType,
@@ -263,6 +267,7 @@ async function adjustProductStock(
 
     await logAudit(
       {
+        organizationId,
         userId: actorUserId,
         action: 'STOCK_UPDATE',
         entityType: 'product',
@@ -291,11 +296,8 @@ async function adjustProductStock(
   }
 }
 
-/**
- * Returns stock movement history for a product.
- */
-async function getInventoryHistory(productId) {
-  await getProductById(productId);
+async function getInventoryHistory(organizationId, productId) {
+  await getProductById(organizationId, productId);
   const [rows] = await pool.execute(
     `SELECT
       it.transaction_id AS transactionId,
@@ -312,44 +314,38 @@ async function getInventoryHistory(productId) {
       it.created_at AS createdAt
      FROM inventory_transactions it
      LEFT JOIN users u ON it.user_id = u.user_id
-     WHERE it.product_id = ?
+     WHERE it.product_id = ? AND it.organization_id = ?
      ORDER BY it.created_at DESC, it.transaction_id DESC`,
-    [Number(productId)]
+    [Number(productId), Number(organizationId)]
   );
   return rows;
 }
 
-/**
- * Finds low-stock products where stock_quantity <= reorder_level.
- */
-async function getLowStockProducts() {
+async function getLowStockProducts(organizationId) {
   const [rows] = await pool.execute(
     `${PRODUCT_SELECT}
-     WHERE p.deleted_at IS NULL AND p.stock_quantity <= p.reorder_level
-     ORDER BY p.stock_quantity ASC, p.product_id ASC`
+     WHERE p.organization_id = ? AND p.deleted_at IS NULL AND p.stock_quantity <= p.reorder_level
+     ORDER BY p.stock_quantity ASC, p.product_id ASC`,
+    [Number(organizationId)]
   );
   return rows.map((r) => ({ ...r, isActive: Boolean(r.isActive) }));
 }
 
-/**
- * Finds products that have never been sold (NOT EXISTS in order_items).
- */
-async function getUnsoldProducts() {
+async function getUnsoldProducts(organizationId) {
   const [rows] = await pool.execute(
     `${PRODUCT_SELECT}
-     WHERE p.deleted_at IS NULL
+     WHERE p.organization_id = ?
+       AND p.deleted_at IS NULL
        AND NOT EXISTS (
          SELECT 1 FROM order_items oi WHERE oi.product_id = p.product_id
        )
-     ORDER BY p.product_id ASC`
+     ORDER BY p.product_id ASC`,
+    [Number(organizationId)]
   );
   return rows.map((r) => ({ ...r, isActive: Boolean(r.isActive) }));
 }
 
-/**
- * Returns top-selling products ranked by total revenue and units sold.
- */
-async function getTopSellingProducts({ limit = 10 } = {}) {
+async function getTopSellingProducts(organizationId, { limit = 10 } = {}) {
   const [rows] = await pool.query(
     `
     SELECT
@@ -363,19 +359,23 @@ async function getTopSellingProducts({ limit = 10 } = {}) {
       COALESCE(SUM(oi.quantity * oi.unit_price), 0) AS totalRevenue,
       COUNT(DISTINCT o.order_id) AS orderCount,
       CASE
-        WHEN p.price > (SELECT AVG(price) FROM products WHERE deleted_at IS NULL) THEN true
+        WHEN p.price > (SELECT AVG(price) FROM products WHERE organization_id = ? AND deleted_at IS NULL) THEN true
         ELSE false
       END AS aboveAveragePrice
     FROM products p
     INNER JOIN categories c ON p.category_id = c.category_id
     LEFT JOIN order_items oi ON p.product_id = oi.product_id
-    LEFT JOIN orders o ON oi.order_id = o.order_id AND o.status <> 'cancelled' AND o.deleted_at IS NULL
-    WHERE p.deleted_at IS NULL
+    LEFT JOIN orders o
+      ON oi.order_id = o.order_id
+      AND o.organization_id = p.organization_id
+      AND o.status <> 'cancelled'
+      AND o.deleted_at IS NULL
+    WHERE p.organization_id = ? AND p.deleted_at IS NULL
     GROUP BY p.product_id, p.product_name, c.category_name, p.sku, p.price, p.stock_quantity
     ORDER BY totalRevenue DESC, totalUnitsSold DESC, p.product_id ASC
     LIMIT ?
     `,
-    [Number(limit)]
+    [Number(organizationId), Number(organizationId), Number(limit)]
   );
 
   return rows;

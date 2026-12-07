@@ -2,16 +2,17 @@ const { pool } = require('../config/db');
 const AppError = require('../utils/AppError');
 const { logAudit } = require('./audit.service');
 
-/**
- * Lists customers with order counts and lifetime spend, supporting city/search/active filters.
- */
-async function getCustomers({ page = 1, limit = 20, offset = 0, city, search, isActive }) {
-  const conditions = ['c.deleted_at IS NULL'];
-  const params = [];
+async function getCustomers(organizationId, { page = 1, limit = 20, offset = 0, city, search, isActive, segment }) {
+  const conditions = ['c.organization_id = ?', 'c.deleted_at IS NULL'];
+  const params = [Number(organizationId)];
 
   if (city) {
     conditions.push('c.city = ?');
     params.push(city.trim());
+  }
+  if (segment) {
+    conditions.push('c.segment = ?');
+    params.push(segment.trim());
   }
   if (isActive !== undefined) {
     conditions.push('c.is_active = ?');
@@ -35,18 +36,20 @@ async function getCustomers({ page = 1, limit = 20, offset = 0, city, search, is
     `
     SELECT
       c.customer_id AS customerId,
+      c.organization_id AS organizationId,
       c.customer_name AS customerName,
       c.email,
       c.phone,
       c.city,
+      c.segment,
       c.is_active AS isActive,
       c.created_at AS createdAt,
       COUNT(o.order_id) AS totalOrders,
       COALESCE(SUM(CASE WHEN o.status <> 'cancelled' AND o.deleted_at IS NULL THEN o.total_amount ELSE 0 END), 0) AS totalSpent
     FROM customers c
-    LEFT JOIN orders o ON c.customer_id = o.customer_id
+    LEFT JOIN orders o ON c.customer_id = o.customer_id AND o.organization_id = c.organization_id
     ${whereClause}
-    GROUP BY c.customer_id, c.customer_name, c.email, c.phone, c.city, c.is_active, c.created_at
+    GROUP BY c.customer_id, c.organization_id, c.customer_name, c.email, c.phone, c.city, c.segment, c.is_active, c.created_at
     ORDER BY c.customer_id ASC
     LIMIT ? OFFSET ?
     `,
@@ -55,32 +58,26 @@ async function getCustomers({ page = 1, limit = 20, offset = 0, city, search, is
 
   return {
     customers: rows.map((r) => ({ ...r, isActive: Boolean(r.isActive) })),
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit) || 1
-    }
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 1 }
   };
 }
 
-/**
- * Fetches a single customer by ID.
- */
-async function getCustomerById(customerId) {
+async function getCustomerById(organizationId, customerId) {
   const [rows] = await pool.execute(
     `SELECT
       c.customer_id AS customerId,
+      c.organization_id AS organizationId,
       c.customer_name AS customerName,
       c.email,
       c.phone,
       c.city,
+      c.segment,
       c.is_active AS isActive,
       c.created_at AS createdAt,
       c.updated_at AS updatedAt
      FROM customers c
-     WHERE c.customer_id = ? AND c.deleted_at IS NULL`,
-    [Number(customerId)]
+     WHERE c.customer_id = ? AND c.organization_id = ? AND c.deleted_at IS NULL`,
+    [Number(customerId), Number(organizationId)]
   );
   if (rows.length === 0) {
     throw new AppError(404, `Customer with id ${customerId} not found.`);
@@ -88,17 +85,27 @@ async function getCustomerById(customerId) {
   return { ...rows[0], isActive: Boolean(rows[0].isActive) };
 }
 
-/**
- * Registers a new customer.
- */
-async function createCustomer({ customerName, email, phone = null, city }, actorUserId = null, ipAddress = null) {
+async function createCustomer(
+  organizationId,
+  { customerName, email, phone = null, city, segment = 'standard' },
+  actorUserId = null,
+  ipAddress = null
+) {
   const [result] = await pool.execute(
-    'INSERT INTO customers (customer_name, email, phone, city) VALUES (?, ?, ?, ?)',
-    [customerName.trim(), email.trim().toLowerCase(), phone ? phone.trim() : null, city.trim()]
+    'INSERT INTO customers (organization_id, customer_name, email, phone, city, segment) VALUES (?, ?, ?, ?, ?, ?)',
+    [
+      Number(organizationId),
+      customerName.trim(),
+      email.trim().toLowerCase(),
+      phone ? phone.trim() : null,
+      city.trim(),
+      segment.trim()
+    ]
   );
 
-  const customer = await getCustomerById(result.insertId);
+  const customer = await getCustomerById(organizationId, result.insertId);
   await logAudit({
+    organizationId,
     userId: actorUserId,
     action: 'CREATE',
     entityType: 'customer',
@@ -110,17 +117,15 @@ async function createCustomer({ customerName, email, phone = null, city }, actor
   return customer;
 }
 
-/**
- * Updates customer details.
- */
-async function updateCustomer(customerId, payload, actorUserId = null, ipAddress = null) {
-  await getCustomerById(customerId);
+async function updateCustomer(organizationId, customerId, payload, actorUserId = null, ipAddress = null) {
+  await getCustomerById(organizationId, customerId);
 
   const fieldMap = {
     customerName: 'customer_name',
     email: 'email',
     phone: 'phone',
     city: 'city',
+    segment: 'segment',
     isActive: 'is_active'
   };
 
@@ -137,14 +142,15 @@ async function updateCustomer(customerId, payload, actorUserId = null, ipAddress
     }
   }
 
-  values.push(Number(customerId));
+  values.push(Number(customerId), Number(organizationId));
   await pool.execute(
-    `UPDATE customers SET ${setClauses.join(', ')} WHERE customer_id = ? AND deleted_at IS NULL`,
+    `UPDATE customers SET ${setClauses.join(', ')} WHERE customer_id = ? AND organization_id = ? AND deleted_at IS NULL`,
     values
   );
 
-  const updated = await getCustomerById(customerId);
+  const updated = await getCustomerById(organizationId, customerId);
   await logAudit({
+    organizationId,
     userId: actorUserId,
     action: 'UPDATE',
     entityType: 'customer',
@@ -156,12 +162,9 @@ async function updateCustomer(customerId, payload, actorUserId = null, ipAddress
   return updated;
 }
 
-/**
- * Returns customers who have never placed an order or are marked inactive.
- */
-async function getInactiveCustomers() {
-  const [rows] = await pool.execute(`
-    SELECT
+async function getInactiveCustomers(organizationId) {
+  const [rows] = await pool.execute(
+    `SELECT
       c.customer_id AS customerId,
       c.customer_name AS customerName,
       c.email,
@@ -174,43 +177,46 @@ async function getInactiveCustomers() {
         ELSE 'Never Ordered'
       END AS inactiveReason
     FROM customers c
-    LEFT JOIN orders o ON c.customer_id = o.customer_id AND o.deleted_at IS NULL
-    WHERE c.deleted_at IS NULL AND (o.order_id IS NULL OR c.is_active = FALSE)
-    ORDER BY c.customer_id ASC
-  `);
+    LEFT JOIN orders o
+      ON c.customer_id = o.customer_id
+      AND o.organization_id = c.organization_id
+      AND o.deleted_at IS NULL
+    WHERE c.organization_id = ?
+      AND c.deleted_at IS NULL
+      AND (o.order_id IS NULL OR c.is_active = FALSE)
+    ORDER BY c.customer_id ASC`,
+    [Number(organizationId)]
+  );
   return rows.map((r) => ({ ...r, isActive: Boolean(r.isActive) }));
 }
 
-/**
- * Ranks customers by lifetime spending using DENSE_RANK().
- */
-async function getCustomerLifetimeSpend() {
-  const [rows] = await pool.execute(`
-    SELECT
+async function getCustomerLifetimeSpend(organizationId) {
+  const [rows] = await pool.execute(
+    `SELECT
       c.customer_id AS customerId,
       c.customer_name AS customerName,
       c.city,
+      c.segment,
       COUNT(o.order_id) AS totalOrders,
       COALESCE(SUM(o.total_amount), 0) AS lifetimeSpend,
       DENSE_RANK() OVER (ORDER BY COALESCE(SUM(o.total_amount), 0) DESC) AS spendRank
     FROM customers c
     LEFT JOIN orders o
       ON c.customer_id = o.customer_id
+      AND o.organization_id = c.organization_id
       AND o.status <> 'cancelled'
       AND o.deleted_at IS NULL
-    WHERE c.deleted_at IS NULL
-    GROUP BY c.customer_id, c.customer_name, c.city
-    ORDER BY spendRank ASC, c.customer_id ASC
-  `);
+    WHERE c.organization_id = ? AND c.deleted_at IS NULL
+    GROUP BY c.customer_id, c.customer_name, c.city, c.segment
+    ORDER BY spendRank ASC, c.customer_id ASC`,
+    [Number(organizationId)]
+  );
   return rows;
 }
 
-/**
- * Finds customers with repeated purchases (HAVING COUNT(order_id) > 1).
- */
-async function getRepeatBuyers() {
-  const [rows] = await pool.execute(`
-    SELECT
+async function getRepeatBuyers(organizationId) {
+  const [rows] = await pool.execute(
+    `SELECT
       c.customer_id AS customerId,
       c.customer_name AS customerName,
       c.email,
@@ -219,14 +225,16 @@ async function getRepeatBuyers() {
       SUM(o.total_amount) AS totalSpent,
       ROUND(AVG(o.total_amount), 2) AS avgOrderValue
     FROM customers c
-    INNER JOIN orders o ON c.customer_id = o.customer_id
-    WHERE c.deleted_at IS NULL
+    INNER JOIN orders o ON c.customer_id = o.customer_id AND o.organization_id = c.organization_id
+    WHERE c.organization_id = ?
+      AND c.deleted_at IS NULL
       AND o.status <> 'cancelled'
       AND o.deleted_at IS NULL
     GROUP BY c.customer_id, c.customer_name, c.email, c.city
     HAVING COUNT(o.order_id) > 1
-    ORDER BY orderCount DESC, totalSpent DESC
-  `);
+    ORDER BY orderCount DESC, totalSpent DESC`,
+    [Number(organizationId)]
+  );
   return rows;
 }
 

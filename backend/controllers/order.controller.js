@@ -14,28 +14,30 @@ const getOrders = asyncHandler(async (req, res) => {
     throw new AppError(400, 'employeeId must be a positive integer.');
   }
 
-  const result = await orderService.getOrders({ page, limit, offset, status, customerId, employeeId });
-  res.json({
-    success: true,
-    data: result.orders,
-    pagination: result.pagination
+  const result = await orderService.getOrders(req.user.organizationId, {
+    page,
+    limit,
+    offset,
+    status,
+    customerId,
+    employeeId
   });
+  res.json({ success: true, data: result.orders, pagination: result.pagination });
 });
 
 const getOrderById = asyncHandler(async (req, res) => {
-  const order = await orderService.getOrderById(req.params.id);
-  res.json({
-    success: true,
-    data: order
-  });
+  const order = await orderService.getOrderById(req.user.organizationId, req.params.id);
+  res.json({ success: true, data: order });
 });
 
 const createOrder = asyncHandler(async (req, res) => {
-  const order = await orderService.createOrder(req.body, req.user?.userId, req.ip);
-  res.status(201).json({
-    success: true,
-    data: order
-  });
+  const order = await orderService.createOrder(
+    req.user.organizationId,
+    req.body,
+    req.user.userId,
+    req.ip
+  );
+  res.status(201).json({ success: true, data: order });
 });
 
 const updateOrderStatus = asyncHandler(async (req, res) => {
@@ -44,19 +46,22 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
     throw new AppError(400, 'status must be one of: pending, processing, completed, cancelled.');
   }
   const order = await orderService.updateOrderStatus(
+    req.user.organizationId,
     req.params.id,
     status,
-    req.user?.userId,
+    req.user.userId,
     req.ip
   );
-  res.json({
-    success: true,
-    data: order
-  });
+  res.json({ success: true, data: order });
 });
 
 const cancelOrder = asyncHandler(async (req, res) => {
-  const order = await orderService.cancelOrder(req.params.id, req.user?.userId, req.ip);
+  const order = await orderService.cancelOrder(
+    req.user.organizationId,
+    req.params.id,
+    req.user.userId,
+    req.ip
+  );
   res.json({
     success: true,
     message: 'Order cancelled and product stock restored.',
@@ -64,20 +69,14 @@ const cancelOrder = asyncHandler(async (req, res) => {
   });
 });
 
-const getMonthlyRevenue = asyncHandler(async (_req, res) => {
-  const monthlyRevenue = await orderService.getMonthlyRevenue();
-  res.json({
-    success: true,
-    data: monthlyRevenue
-  });
+const getMonthlyRevenue = asyncHandler(async (req, res) => {
+  const monthlyRevenue = await orderService.getMonthlyRevenue(req.user.organizationId);
+  res.json({ success: true, data: monthlyRevenue });
 });
 
-const getOrderSummary = asyncHandler(async (_req, res) => {
-  const summary = await orderService.getOrderSummary();
-  res.json({
-    success: true,
-    data: summary
-  });
+const getOrderSummary = asyncHandler(async (req, res) => {
+  const summary = await orderService.getOrderSummary(req.user.organizationId);
+  res.json({ success: true, data: summary });
 });
 
 module.exports = {

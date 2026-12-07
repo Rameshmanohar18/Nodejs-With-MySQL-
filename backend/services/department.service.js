@@ -1,41 +1,46 @@
 const { pool } = require('../config/db');
 const AppError = require('../utils/AppError');
+const { logAudit } = require('./audit.service');
 
-/**
- * Lists all departments along with headcount and salary summary.
- */
-async function getDepartments() {
-  const [rows] = await pool.execute(`
-    SELECT
+async function getDepartments(organizationId) {
+  const [rows] = await pool.execute(
+    `SELECT
       d.department_id AS departmentId,
+      d.organization_id AS organizationId,
       d.department_name AS departmentName,
       d.location,
       COUNT(e.employee_id) AS employeeCount,
       COALESCE(ROUND(AVG(e.salary), 2), 0) AS averageSalary,
       COALESCE(MAX(e.salary), 0) AS highestSalary
     FROM departments d
-    LEFT JOIN employees e ON d.department_id = e.department_id
-    GROUP BY d.department_id, d.department_name, d.location
-    ORDER BY d.department_id ASC
-  `);
+    LEFT JOIN employees e
+      ON d.department_id = e.department_id
+      AND e.organization_id = d.organization_id
+      AND e.deleted_at IS NULL
+    WHERE d.organization_id = ?
+    GROUP BY d.department_id, d.organization_id, d.department_name, d.location
+    ORDER BY d.department_id ASC`,
+    [Number(organizationId)]
+  );
   return rows;
 }
 
-/**
- * Fetches a single department by ID.
- */
-async function getDepartmentById(departmentId) {
+async function getDepartmentById(organizationId, departmentId) {
   const [rows] = await pool.execute(
     `SELECT
       d.department_id AS departmentId,
+      d.organization_id AS organizationId,
       d.department_name AS departmentName,
       d.location,
       COUNT(e.employee_id) AS employeeCount
      FROM departments d
-     LEFT JOIN employees e ON d.department_id = e.department_id
-     WHERE d.department_id = ?
-     GROUP BY d.department_id, d.department_name, d.location`,
-    [Number(departmentId)]
+     LEFT JOIN employees e
+       ON d.department_id = e.department_id
+       AND e.organization_id = d.organization_id
+       AND e.deleted_at IS NULL
+     WHERE d.department_id = ? AND d.organization_id = ?
+     GROUP BY d.department_id, d.organization_id, d.department_name, d.location`,
+    [Number(departmentId), Number(organizationId)]
   );
 
   if (rows.length === 0) {
@@ -44,32 +49,43 @@ async function getDepartmentById(departmentId) {
   return rows[0];
 }
 
-/**
- * Creates a new department.
- */
-async function createDepartment({ departmentName, location }) {
+async function createDepartment(organizationId, { departmentName, location }, actorUserId = null, ipAddress = null) {
   const [result] = await pool.execute(
-    'INSERT INTO departments (department_name, location) VALUES (?, ?)',
-    [departmentName.trim(), location.trim()]
+    'INSERT INTO departments (organization_id, department_name, location) VALUES (?, ?, ?)',
+    [Number(organizationId), departmentName.trim(), location.trim()]
   );
-  return getDepartmentById(result.insertId);
+
+  await logAudit({
+    organizationId,
+    userId: actorUserId,
+    action: 'CREATE',
+    entityType: 'department',
+    entityId: result.insertId,
+    details: { departmentName: departmentName.trim(), location: location.trim() },
+    ipAddress
+  });
+
+  return getDepartmentById(organizationId, result.insertId);
 }
 
-/**
- * Returns departments that currently have zero employees (Level 4 NOT EXISTS).
- */
-async function getEmptyDepartments() {
-  const [rows] = await pool.execute(`
-    SELECT
+async function getEmptyDepartments(organizationId) {
+  const [rows] = await pool.execute(
+    `SELECT
       d.department_id AS departmentId,
+      d.organization_id AS organizationId,
       d.department_name AS departmentName,
       d.location
     FROM departments d
-    WHERE NOT EXISTS (
-      SELECT 1 FROM employees e WHERE e.department_id = d.department_id
-    )
-    ORDER BY d.department_id ASC
-  `);
+    WHERE d.organization_id = ?
+      AND NOT EXISTS (
+        SELECT 1 FROM employees e
+        WHERE e.department_id = d.department_id
+          AND e.organization_id = d.organization_id
+          AND e.deleted_at IS NULL
+      )
+    ORDER BY d.department_id ASC`,
+    [Number(organizationId)]
+  );
   return rows;
 }
 

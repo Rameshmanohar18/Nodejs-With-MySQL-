@@ -19,7 +19,7 @@ const login = asyncHandler(async (req, res) => {
 });
 
 const logout = asyncHandler(async (req, res) => {
-  const result = await authService.logout(req.user.userId, req.ip);
+  const result = await authService.logout(req.user.organizationId, req.user.userId, req.ip);
   res.json({
     success: true,
     message: 'Logged out successfully.',
@@ -28,15 +28,15 @@ const logout = asyncHandler(async (req, res) => {
 });
 
 const getMe = asyncHandler(async (req, res) => {
-  const user = await authService.getUserById(req.user.userId);
+  const user = await authService.getUserById(req.user.userId, req.user.organizationId);
   res.json({
     success: true,
     data: user
   });
 });
 
-const getUsers = asyncHandler(async (_req, res) => {
-  const users = await authService.getUsers();
+const getUsers = asyncHandler(async (req, res) => {
+  const users = await authService.getUsers(req.user.organizationId);
   res.json({
     success: true,
     data: users
@@ -48,6 +48,7 @@ const updateUserStatus = asyncHandler(async (req, res) => {
     throw new AppError(400, 'isActive must be a boolean.');
   }
   const user = await authService.updateUserStatus(
+    req.user.organizationId,
     req.params.id,
     req.body.isActive,
     req.user.userId,
@@ -64,6 +65,7 @@ const updateUserRole = asyncHandler(async (req, res) => {
     throw new AppError(400, 'roleName is required.');
   }
   const user = await authService.updateUserRole(
+    req.user.organizationId,
     req.params.id,
     req.body.roleName.trim(),
     req.user.userId,

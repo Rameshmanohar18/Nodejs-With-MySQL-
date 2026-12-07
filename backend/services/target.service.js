@@ -2,32 +2,31 @@ const { pool } = require('../config/db');
 const AppError = require('../utils/AppError');
 const { logAudit } = require('./audit.service');
 
-/**
- * Sets or updates an employee's monthly sales target (UPSERT).
- */
 async function upsertTarget(
+  organizationId,
   { employeeId, targetMonth, targetAmount },
   actorUserId = null,
   ipAddress = null
 ) {
   const [empRows] = await pool.execute(
-    'SELECT employee_id, employee_name FROM employees WHERE employee_id = ? AND deleted_at IS NULL',
-    [Number(employeeId)]
+    'SELECT employee_id, employee_name FROM employees WHERE employee_id = ? AND organization_id = ? AND deleted_at IS NULL',
+    [Number(employeeId), Number(organizationId)]
   );
   if (empRows.length === 0) {
-    throw new AppError(404, `Employee with id ${employeeId} not found.`);
+    throw new AppError(404, `Employee with id ${employeeId} not found in your organization.`);
   }
 
   await pool.execute(
-    `INSERT INTO employee_targets (employee_id, target_month, target_amount)
-     VALUES (?, ?, ?)
+    `INSERT INTO employee_targets (organization_id, employee_id, target_month, target_amount)
+     VALUES (?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE target_amount = VALUES(target_amount)`,
-    [Number(employeeId), targetMonth, Number(targetAmount)]
+    [Number(organizationId), Number(employeeId), targetMonth, Number(targetAmount)]
   );
 
   const [rows] = await pool.execute(
     `SELECT
       t.target_id AS targetId,
+      t.organization_id AS organizationId,
       t.employee_id AS employeeId,
       e.employee_name AS employeeName,
       t.target_month AS targetMonth,
@@ -36,11 +35,12 @@ async function upsertTarget(
       t.updated_at AS updatedAt
      FROM employee_targets t
      INNER JOIN employees e ON t.employee_id = e.employee_id
-     WHERE t.employee_id = ? AND t.target_month = ?`,
-    [Number(employeeId), targetMonth]
+     WHERE t.organization_id = ? AND t.employee_id = ? AND t.target_month = ?`,
+    [Number(organizationId), Number(employeeId), targetMonth]
   );
 
   await logAudit({
+    organizationId,
     userId: actorUserId,
     action: 'UPSERT_TARGET',
     entityType: 'employee_target',
@@ -52,12 +52,9 @@ async function upsertTarget(
   return rows[0];
 }
 
-/**
- * Compares employee monthly sales targets against actual sales.
- */
-async function getTargetsVsActual({ month, employeeId, achievedOnly } = {}) {
-  const conditions = ['e.deleted_at IS NULL'];
-  const params = [];
+async function getTargetsVsActual(organizationId, { month, employeeId, achievedOnly } = {}) {
+  const conditions = ['t.organization_id = ?', 'e.deleted_at IS NULL'];
+  const params = [Number(organizationId)];
 
   if (month) {
     conditions.push('t.target_month = ?');
@@ -80,7 +77,7 @@ async function getTargetsVsActual({ month, employeeId, achievedOnly } = {}) {
       t.target_id AS targetId,
       t.employee_id AS employeeId,
       e.employee_name AS employeeName,
-      d.department_name AS department,
+      COALESCE(d.department_name, 'Unassigned') AS department,
       t.target_month AS targetMonth,
       t.target_amount AS targetAmount,
       COALESCE(SUM(o.total_amount), 0) AS actualSales,
@@ -92,9 +89,10 @@ async function getTargetsVsActual({ month, employeeId, achievedOnly } = {}) {
       END AS achieved
     FROM employee_targets t
     INNER JOIN employees e ON t.employee_id = e.employee_id
-    INNER JOIN departments d ON e.department_id = d.department_id
+    LEFT JOIN departments d ON e.department_id = d.department_id
     LEFT JOIN orders o
       ON e.employee_id = o.employee_id
+      AND o.organization_id = t.organization_id
       AND DATE_FORMAT(o.order_date, '%Y-%m') = t.target_month
       AND o.status <> 'cancelled'
       AND o.deleted_at IS NULL

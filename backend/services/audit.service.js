@@ -1,17 +1,25 @@
 const { pool } = require('../config/db');
 
 /**
- * Records an immutable audit trail entry into audit_logs.
- * Accepts an optional transaction connection so critical mutations log atomically.
+ * Records an immutable tenant-scoped audit trail entry into audit_logs.
  */
 async function logAudit(
-  { userId = null, action, entityType, entityId = null, details = null, ipAddress = null },
+  {
+    organizationId = null,
+    userId = null,
+    action,
+    entityType,
+    entityId = null,
+    details = null,
+    ipAddress = null
+  },
   dbClient = pool
 ) {
   await dbClient.execute(
-    `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, ip_address)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO audit_logs (organization_id, user_id, action, entity_type, entity_id, details, ip_address)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
     [
+      organizationId ? Number(organizationId) : null,
       userId ? Number(userId) : null,
       action,
       entityType,
@@ -23,11 +31,11 @@ async function logAudit(
 }
 
 /**
- * Lists audit logs with optional filters and pagination.
+ * Lists audit logs strictly scoped to the caller's organization.
  */
-async function getAuditLogs({ page = 1, limit = 20, offset = 0, userId, entityType, action }) {
-  const conditions = [];
-  const params = [];
+async function getAuditLogs(organizationId, { page = 1, limit = 20, offset = 0, userId, entityType, action }) {
+  const conditions = ['a.organization_id = ?'];
+  const params = [Number(organizationId)];
 
   if (userId !== undefined) {
     conditions.push('a.user_id = ?');
@@ -42,7 +50,7 @@ async function getAuditLogs({ page = 1, limit = 20, offset = 0, userId, entityTy
     params.push(action.trim());
   }
 
-  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const whereClause = `WHERE ${conditions.join(' AND ')}`;
 
   const [countRows] = await pool.execute(
     `SELECT COUNT(*) AS total FROM audit_logs a ${whereClause}`,
@@ -54,6 +62,7 @@ async function getAuditLogs({ page = 1, limit = 20, offset = 0, userId, entityTy
     `
     SELECT
       a.audit_id AS auditId,
+      a.organization_id AS organizationId,
       a.user_id AS userId,
       u.username,
       r.role_name AS role,

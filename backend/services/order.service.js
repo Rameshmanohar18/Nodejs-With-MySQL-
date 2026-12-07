@@ -3,12 +3,9 @@ const AppError = require('../utils/AppError');
 const withDeadlockRetry = require('../utils/withDeadlockRetry');
 const { logAudit } = require('./audit.service');
 
-/**
- * Lists orders with customer and employee details and pagination.
- */
-async function getOrders({ page = 1, limit = 20, offset = 0, status, customerId, employeeId }) {
-  const conditions = ['o.deleted_at IS NULL'];
-  const params = [];
+async function getOrders(organizationId, { page = 1, limit = 20, offset = 0, status, customerId, employeeId }) {
+  const conditions = ['o.organization_id = ?', 'o.deleted_at IS NULL'];
+  const params = [Number(organizationId)];
 
   if (status) {
     conditions.push('o.status = ?');
@@ -35,6 +32,7 @@ async function getOrders({ page = 1, limit = 20, offset = 0, status, customerId,
     `
     SELECT
       o.order_id AS orderId,
+      o.organization_id AS organizationId,
       o.order_number AS orderNumber,
       o.order_date AS orderDate,
       o.status,
@@ -57,23 +55,16 @@ async function getOrders({ page = 1, limit = 20, offset = 0, status, customerId,
 
   return {
     orders: rows,
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit) || 1
-    }
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 1 }
   };
 }
 
-/**
- * Fetches a single order along with its line items and payment attempts.
- */
-async function getOrderById(orderId) {
+async function getOrderById(organizationId, orderId) {
   const [orderRows] = await pool.execute(
     `
     SELECT
       o.order_id AS orderId,
+      o.organization_id AS organizationId,
       o.order_number AS orderNumber,
       o.idempotency_key AS idempotencyKey,
       o.order_date AS orderDate,
@@ -90,9 +81,9 @@ async function getOrderById(orderId) {
     FROM orders o
     INNER JOIN customers c ON o.customer_id = c.customer_id
     INNER JOIN employees e ON o.employee_id = e.employee_id
-    WHERE o.order_id = ? AND o.deleted_at IS NULL
+    WHERE o.order_id = ? AND o.organization_id = ? AND o.deleted_at IS NULL
     `,
-    [Number(orderId)]
+    [Number(orderId), Number(organizationId)]
   );
 
   if (orderRows.length === 0) {
@@ -130,22 +121,15 @@ async function getOrderById(orderId) {
       paid_at AS paidAt,
       created_at AS createdAt
     FROM payments
-    WHERE order_id = ?
+    WHERE order_id = ? AND organization_id = ?
     ORDER BY created_at DESC
     `,
-    [Number(orderId)]
+    [Number(orderId), Number(organizationId)]
   );
 
-  return {
-    ...orderRows[0],
-    items,
-    payments
-  };
+  return { ...orderRows[0], items, payments };
 }
 
-/**
- * Aggregates duplicate productIds in an order request and sorts ascending to prevent deadlocks.
- */
 function mergeOrderItems(items) {
   const merged = new Map();
   for (const item of items) {
@@ -165,11 +149,8 @@ function generateOrderNumber() {
   return `ORD-${y}-${rand}`;
 }
 
-/**
- * Creates an order atomically inside a MySQL transaction with duplicate prevention,
- * deadlock retry, FOR UPDATE stock locking, discount calculation, and inventory logs.
- */
 async function createOrder(
+  organizationId,
   { customerId, employeeId, status = 'pending', discountAmount = 0, idempotencyKey = null, items },
   actorUserId = null,
   ipAddress = null
@@ -183,8 +164,8 @@ async function createOrder(
 
       if (idempotencyKey) {
         const [dupOrders] = await connection.execute(
-          'SELECT order_id FROM orders WHERE idempotency_key = ?',
-          [idempotencyKey.trim()]
+          'SELECT order_id FROM orders WHERE organization_id = ? AND idempotency_key = ?',
+          [Number(organizationId), idempotencyKey.trim()]
         );
         if (dupOrders.length > 0) {
           throw new AppError(
@@ -195,32 +176,32 @@ async function createOrder(
       }
 
       const [customers] = await connection.execute(
-        'SELECT customer_id, is_active FROM customers WHERE customer_id = ? AND deleted_at IS NULL',
-        [Number(customerId)]
+        'SELECT customer_id, is_active FROM customers WHERE customer_id = ? AND organization_id = ? AND deleted_at IS NULL',
+        [Number(customerId), Number(organizationId)]
       );
       if (customers.length === 0) {
-        throw new AppError(404, `Customer with id ${customerId} not found.`);
+        throw new AppError(404, `Customer with id ${customerId} not found in your organization.`);
       }
       if (!customers[0].is_active) {
         throw new AppError(400, `Customer with id ${customerId} is inactive.`);
       }
 
       const [employees] = await connection.execute(
-        'SELECT employee_id, status FROM employees WHERE employee_id = ? AND deleted_at IS NULL',
-        [Number(employeeId)]
+        'SELECT employee_id, status FROM employees WHERE employee_id = ? AND organization_id = ? AND deleted_at IS NULL',
+        [Number(employeeId), Number(organizationId)]
       );
       if (employees.length === 0) {
-        throw new AppError(404, `Employee with id ${employeeId} not found.`);
+        throw new AppError(404, `Employee with id ${employeeId} not found in your organization.`);
       }
 
       const productIds = normalizedItems.map((item) => item.productId);
       const [lockedProducts] = await connection.query(
         `SELECT product_id, product_name, price, stock_quantity, is_active
          FROM products
-         WHERE product_id IN (?) AND deleted_at IS NULL
+         WHERE product_id IN (?) AND organization_id = ? AND deleted_at IS NULL
          ORDER BY product_id ASC
          FOR UPDATE`,
-        [productIds]
+        [productIds, Number(organizationId)]
       );
 
       const productMap = new Map(lockedProducts.map((p) => [p.product_id, p]));
@@ -230,7 +211,7 @@ async function createOrder(
       for (const item of normalizedItems) {
         const product = productMap.get(item.productId);
         if (!product) {
-          throw new AppError(404, `Product with id ${item.productId} not found.`);
+          throw new AppError(404, `Product with id ${item.productId} not found in your organization.`);
         }
         if (!product.is_active) {
           throw new AppError(400, `Product "${product.product_name}" is inactive.`);
@@ -260,9 +241,10 @@ async function createOrder(
 
       const [orderResult] = await connection.execute(
         `INSERT INTO orders
-         (order_number, idempotency_key, customer_id, employee_id, status, subtotal_amount, discount_amount, total_amount)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         (organization_id, order_number, idempotency_key, customer_id, employee_id, status, subtotal_amount, discount_amount, total_amount)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
+          Number(organizationId),
           orderNumber,
           idempotencyKey ? idempotencyKey.trim() : null,
           Number(customerId),
@@ -285,15 +267,16 @@ async function createOrder(
         if (status !== 'cancelled') {
           const newStock = item.previousStock - item.quantity;
           await connection.execute(
-            'UPDATE products SET stock_quantity = ? WHERE product_id = ?',
-            [newStock, item.productId]
+            'UPDATE products SET stock_quantity = ? WHERE product_id = ? AND organization_id = ?',
+            [newStock, item.productId, Number(organizationId)]
           );
 
           await connection.execute(
             `INSERT INTO inventory_transactions
-             (product_id, user_id, transaction_type, quantity_change, previous_stock, new_stock, reference_type, reference_id, notes)
-             VALUES (?, ?, 'OUT', ?, ?, ?, 'ORDER', ?, ?)`,
+             (organization_id, product_id, user_id, transaction_type, quantity_change, previous_stock, new_stock, reference_type, reference_id, notes)
+             VALUES (?, ?, ?, 'OUT', ?, ?, ?, 'ORDER', ?, ?)`,
             [
+              Number(organizationId),
               item.productId,
               actorUserId,
               -item.quantity,
@@ -308,6 +291,7 @@ async function createOrder(
 
       await logAudit(
         {
+          organizationId,
           userId: actorUserId,
           action: 'CREATE',
           entityType: 'order',
@@ -319,7 +303,7 @@ async function createOrder(
       );
 
       await connection.commit();
-      return getOrderById(orderId);
+      return getOrderById(organizationId, orderId);
     } catch (err) {
       await connection.rollback();
       throw err;
@@ -329,22 +313,23 @@ async function createOrder(
   });
 }
 
-/**
- * Updates order status (cancellations must use cancelOrder to restore stock safely).
- */
-async function updateOrderStatus(orderId, status, actorUserId = null, ipAddress = null) {
+async function updateOrderStatus(organizationId, orderId, status, actorUserId = null, ipAddress = null) {
   if (status === 'cancelled') {
-    return cancelOrder(orderId, actorUserId, ipAddress);
+    return cancelOrder(organizationId, orderId, actorUserId, ipAddress);
   }
 
-  const order = await getOrderById(orderId);
+  const order = await getOrderById(organizationId, orderId);
   if (order.status === 'cancelled') {
     throw new AppError(409, 'Cancelled orders cannot be transitioned to another status.');
   }
 
-  await pool.execute('UPDATE orders SET status = ? WHERE order_id = ?', [status, Number(orderId)]);
+  await pool.execute(
+    'UPDATE orders SET status = ? WHERE order_id = ? AND organization_id = ?',
+    [status, Number(orderId), Number(organizationId)]
+  );
 
   await logAudit({
+    organizationId,
     userId: actorUserId,
     action: 'STATUS_CHANGE',
     entityType: 'order',
@@ -353,21 +338,18 @@ async function updateOrderStatus(orderId, status, actorUserId = null, ipAddress 
     ipAddress
   });
 
-  return getOrderById(orderId);
+  return getOrderById(organizationId, orderId);
 }
 
-/**
- * Cancels an order atomically and restores product stock + logs inventory IN movements.
- */
-async function cancelOrder(orderId, actorUserId = null, ipAddress = null) {
+async function cancelOrder(organizationId, orderId, actorUserId = null, ipAddress = null) {
   return withDeadlockRetry(async () => {
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
 
       const [orderRows] = await connection.execute(
-        'SELECT order_id, order_number, status FROM orders WHERE order_id = ? AND deleted_at IS NULL FOR UPDATE',
-        [Number(orderId)]
+        'SELECT order_id, order_number, status FROM orders WHERE order_id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE',
+        [Number(orderId), Number(organizationId)]
       );
       if (orderRows.length === 0) {
         throw new AppError(404, `Order with id ${orderId} not found.`);
@@ -385,8 +367,8 @@ async function cancelOrder(orderId, actorUserId = null, ipAddress = null) {
       if (items.length > 0) {
         const productIds = items.map((i) => i.product_id);
         const [lockedProducts] = await connection.query(
-          'SELECT product_id, stock_quantity FROM products WHERE product_id IN (?) ORDER BY product_id ASC FOR UPDATE',
-          [productIds]
+          'SELECT product_id, stock_quantity FROM products WHERE product_id IN (?) AND organization_id = ? ORDER BY product_id ASC FOR UPDATE',
+          [productIds, Number(organizationId)]
         );
         const stockMap = new Map(lockedProducts.map((p) => [p.product_id, p.stock_quantity]));
 
@@ -394,14 +376,15 @@ async function cancelOrder(orderId, actorUserId = null, ipAddress = null) {
           const prevStock = stockMap.get(item.product_id) ?? 0;
           const newStock = prevStock + item.quantity;
           await connection.execute(
-            'UPDATE products SET stock_quantity = ? WHERE product_id = ?',
-            [newStock, item.product_id]
+            'UPDATE products SET stock_quantity = ? WHERE product_id = ? AND organization_id = ?',
+            [newStock, item.product_id, Number(organizationId)]
           );
           await connection.execute(
             `INSERT INTO inventory_transactions
-             (product_id, user_id, transaction_type, quantity_change, previous_stock, new_stock, reference_type, reference_id, notes)
-             VALUES (?, ?, 'IN', ?, ?, ?, 'ORDER_CANCEL', ?, ?)`,
+             (organization_id, product_id, user_id, transaction_type, quantity_change, previous_stock, new_stock, reference_type, reference_id, notes)
+             VALUES (?, ?, ?, 'IN', ?, ?, ?, 'ORDER_CANCEL', ?, ?)`,
             [
+              Number(organizationId),
               item.product_id,
               actorUserId,
               item.quantity,
@@ -415,12 +398,14 @@ async function cancelOrder(orderId, actorUserId = null, ipAddress = null) {
         }
       }
 
-      await connection.execute("UPDATE orders SET status = 'cancelled' WHERE order_id = ?", [
-        Number(orderId)
-      ]);
+      await connection.execute(
+        "UPDATE orders SET status = 'cancelled' WHERE order_id = ? AND organization_id = ?",
+        [Number(orderId), Number(organizationId)]
+      );
 
       await logAudit(
         {
+          organizationId,
           userId: actorUserId,
           action: 'CANCEL',
           entityType: 'order',
@@ -432,7 +417,7 @@ async function cancelOrder(orderId, actorUserId = null, ipAddress = null) {
       );
 
       await connection.commit();
-      return getOrderById(orderId);
+      return getOrderById(organizationId, orderId);
     } catch (err) {
       await connection.rollback();
       throw err;
@@ -442,11 +427,9 @@ async function cancelOrder(orderId, actorUserId = null, ipAddress = null) {
   });
 }
 
-/**
- * Monthly revenue analytics using CTE + Window Functions (running SUM and LAG for MoM comparison).
- */
-async function getMonthlyRevenue() {
-  const [rows] = await pool.execute(`
+async function getMonthlyRevenue(organizationId) {
+  const [rows] = await pool.execute(
+    `
     WITH monthly_sales AS (
       SELECT
         DATE_FORMAT(order_date, '%Y-%m') AS month,
@@ -457,7 +440,7 @@ async function getMonthlyRevenue() {
         COALESCE(SUM(total_amount), 0) AS monthlyRevenue,
         COALESCE(ROUND(AVG(total_amount), 2), 0) AS avgOrderValue
       FROM orders
-      WHERE status <> 'cancelled' AND deleted_at IS NULL
+      WHERE organization_id = ? AND status <> 'cancelled' AND deleted_at IS NULL
       GROUP BY DATE_FORMAT(order_date, '%Y-%m')
     )
     SELECT
@@ -473,16 +456,16 @@ async function getMonthlyRevenue() {
       ROUND(monthlyRevenue - COALESCE(LAG(monthlyRevenue) OVER (ORDER BY month ASC), 0), 2) AS monthOverMonthChange
     FROM monthly_sales
     ORDER BY month ASC
-  `);
+    `,
+    [Number(organizationId)]
+  );
 
   return rows;
 }
 
-/**
- * Overall order summary metrics (total orders, net revenue, AOV, cancelled orders).
- */
-async function getOrderSummary() {
-  const [[summary]] = await pool.execute(`
+async function getOrderSummary(organizationId) {
+  const [[summary]] = await pool.execute(
+    `
     SELECT
       COUNT(CASE WHEN status <> 'cancelled' THEN 1 END) AS activeOrders,
       COUNT(CASE WHEN status = 'cancelled' THEN 1 END) AS cancelledOrders,
@@ -491,8 +474,10 @@ async function getOrderSummary() {
       COALESCE(SUM(CASE WHEN status <> 'cancelled' THEN total_amount ELSE 0 END), 0) AS netRevenue,
       COALESCE(ROUND(AVG(CASE WHEN status <> 'cancelled' THEN total_amount END), 2), 0) AS averageOrderValue
     FROM orders
-    WHERE deleted_at IS NULL
-  `);
+    WHERE organization_id = ? AND deleted_at IS NULL
+    `,
+    [Number(organizationId)]
+  );
   return summary;
 }
 

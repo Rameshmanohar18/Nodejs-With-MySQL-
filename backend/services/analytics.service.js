@@ -3,13 +3,9 @@ const orderService = require('./order.service');
 const customerService = require('./customer.service');
 const productService = require('./product.service');
 
-/**
- * Multi-table join report connecting orders, customers, employees, departments,
- * manager self-join, order_items, products, and categories.
- */
-async function getEmployeeSalesReport({ page = 1, limit = 20, offset = 0, departmentId, status }) {
-  const conditions = ['o.deleted_at IS NULL', 'e.deleted_at IS NULL'];
-  const params = [];
+async function getEmployeeSalesReport(organizationId, { page = 1, limit = 20, offset = 0, departmentId, status }) {
+  const conditions = ['o.organization_id = ?', 'o.deleted_at IS NULL', 'e.deleted_at IS NULL'];
+  const params = [Number(organizationId)];
 
   if (departmentId !== undefined) {
     conditions.push('d.department_id = ?');
@@ -27,7 +23,7 @@ async function getEmployeeSalesReport({ page = 1, limit = 20, offset = 0, depart
     SELECT COUNT(*) AS total
     FROM orders o
     INNER JOIN employees e ON o.employee_id = e.employee_id
-    INNER JOIN departments d ON e.department_id = d.department_id
+    LEFT JOIN departments d ON e.department_id = d.department_id
     INNER JOIN order_items oi ON o.order_id = oi.order_id
     ${whereClause}
     `,
@@ -47,7 +43,7 @@ async function getEmployeeSalesReport({ page = 1, limit = 20, offset = 0, depart
       c.city AS customerCity,
       e.employee_id AS employeeId,
       e.employee_name AS employeeName,
-      d.department_name AS department,
+      COALESCE(d.department_name, 'Unassigned') AS department,
       COALESCE(m.employee_name, 'Top Level') AS managerName,
       p.product_id AS productId,
       p.product_name AS productName,
@@ -58,7 +54,7 @@ async function getEmployeeSalesReport({ page = 1, limit = 20, offset = 0, depart
     FROM orders o
     INNER JOIN customers c ON o.customer_id = c.customer_id
     INNER JOIN employees e ON o.employee_id = e.employee_id
-    INNER JOIN departments d ON e.department_id = d.department_id
+    LEFT JOIN departments d ON e.department_id = d.department_id
     LEFT JOIN employees m ON e.manager_id = m.employee_id
     INNER JOIN order_items oi ON o.order_id = oi.order_id
     INNER JOIN products p ON oi.product_id = p.product_id
@@ -75,35 +71,32 @@ async function getEmployeeSalesReport({ page = 1, limit = 20, offset = 0, depart
     SELECT
       e.employee_id AS employeeId,
       e.employee_name AS employeeName,
-      d.department_name AS department,
+      COALESCE(d.department_name, 'Unassigned') AS department,
       COUNT(DISTINCT o.order_id) AS ordersHandled,
       COALESCE(SUM(CASE WHEN o.status <> 'cancelled' THEN o.total_amount ELSE 0 END), 0) AS totalSalesGenerated
     FROM employees e
-    INNER JOIN departments d ON e.department_id = d.department_id
-    LEFT JOIN orders o ON e.employee_id = o.employee_id AND o.deleted_at IS NULL
-    WHERE e.deleted_at IS NULL
+    LEFT JOIN departments d ON e.department_id = d.department_id
+    LEFT JOIN orders o
+      ON e.employee_id = o.employee_id
+      AND o.organization_id = e.organization_id
+      AND o.deleted_at IS NULL
+    WHERE e.organization_id = ? AND e.deleted_at IS NULL
     GROUP BY e.employee_id, e.employee_name, d.department_name
     ORDER BY totalSalesGenerated DESC, e.employee_id ASC
-    `
+    `,
+    [Number(organizationId)]
   );
 
   return {
     records,
     employeeSummary,
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit) || 1
-    }
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 1 }
   };
 }
 
-/**
- * Department-wise salary share percentage using CTE and SUM() OVER ().
- */
-async function getDepartmentSalaryShare() {
-  const [rows] = await pool.execute(`
+async function getDepartmentSalaryShare(organizationId) {
+  const [rows] = await pool.execute(
+    `
     WITH dept_totals AS (
       SELECT
         d.department_id AS departmentId,
@@ -111,7 +104,11 @@ async function getDepartmentSalaryShare() {
         COUNT(e.employee_id) AS employeeCount,
         COALESCE(SUM(e.salary), 0) AS departmentPayroll
       FROM departments d
-      LEFT JOIN employees e ON d.department_id = e.department_id AND e.deleted_at IS NULL
+      LEFT JOIN employees e
+        ON d.department_id = e.department_id
+        AND e.organization_id = d.organization_id
+        AND e.deleted_at IS NULL
+      WHERE d.organization_id = ?
       GROUP BY d.department_id, d.department_name
     )
     SELECT
@@ -122,17 +119,21 @@ async function getDepartmentSalaryShare() {
       COALESCE(ROUND(departmentPayroll * 100.0 / NULLIF(SUM(departmentPayroll) OVER (), 0), 2), 0) AS salaryPercentage
     FROM dept_totals
     ORDER BY salaryPercentage DESC
-  `);
+    `,
+    [Number(organizationId)]
+  );
 
   return rows;
 }
 
-/**
- * Module 7: Ranks employees by monthly revenue (and overall revenue) with target comparisons.
- */
-async function getEmployeeRevenueRankings({ month } = {}) {
-  const conditions = ["o.status <> 'cancelled'", 'o.deleted_at IS NULL', 'e.deleted_at IS NULL'];
-  const params = [];
+async function getEmployeeRevenueRankings(organizationId, { month } = {}) {
+  const conditions = [
+    'o.organization_id = ?',
+    "o.status <> 'cancelled'",
+    'o.deleted_at IS NULL',
+    'e.deleted_at IS NULL'
+  ];
+  const params = [Number(organizationId)];
 
   if (month) {
     conditions.push("DATE_FORMAT(o.order_date, '%Y-%m') = ?");
@@ -147,12 +148,12 @@ async function getEmployeeRevenueRankings({ month } = {}) {
       SELECT
         e.employee_id AS employeeId,
         e.employee_name AS employeeName,
-        d.department_name AS department,
+        COALESCE(d.department_name, 'Unassigned') AS department,
         DATE_FORMAT(o.order_date, '%Y-%m') AS salesMonth,
         COUNT(DISTINCT o.order_id) AS ordersCount,
         COALESCE(SUM(o.total_amount), 0) AS monthlyRevenue
       FROM employees e
-      INNER JOIN departments d ON e.department_id = d.department_id
+      LEFT JOIN departments d ON e.department_id = d.department_id
       INNER JOIN orders o ON e.employee_id = o.employee_id
       ${whereClause}
       GROUP BY e.employee_id, e.employee_name, d.department_name, DATE_FORMAT(o.order_date, '%Y-%m')
@@ -181,12 +182,10 @@ async function getEmployeeRevenueRankings({ month } = {}) {
   return rows;
 }
 
-/**
- * Module 7: Compares current and previous month performance per employee using LAG().
- */
-async function getEmployeePerformanceComparison({ employeeId } = {}) {
+async function getEmployeePerformanceComparison(organizationId, { employeeId } = {}) {
   const outerWhere = employeeId !== undefined ? 'WHERE employeeId = ?' : '';
-  const params = employeeId !== undefined ? [Number(employeeId)] : [];
+  const params = [Number(organizationId)];
+  if (employeeId !== undefined) params.push(Number(employeeId));
 
   const [rows] = await pool.execute(
     `
@@ -194,14 +193,17 @@ async function getEmployeePerformanceComparison({ employeeId } = {}) {
       SELECT
         e.employee_id AS employeeId,
         e.employee_name AS employeeName,
-        d.department_name AS department,
+        COALESCE(d.department_name, 'Unassigned') AS department,
         DATE_FORMAT(o.order_date, '%Y-%m') AS salesMonth,
         COUNT(DISTINCT o.order_id) AS ordersCount,
         COALESCE(SUM(o.total_amount), 0) AS actualSales
       FROM employees e
-      INNER JOIN departments d ON e.department_id = d.department_id
+      LEFT JOIN departments d ON e.department_id = d.department_id
       INNER JOIN orders o ON e.employee_id = o.employee_id
-      WHERE o.status <> 'cancelled' AND o.deleted_at IS NULL AND e.deleted_at IS NULL
+      WHERE o.organization_id = ?
+        AND o.status <> 'cancelled'
+        AND o.deleted_at IS NULL
+        AND e.deleted_at IS NULL
       GROUP BY e.employee_id, e.employee_name, d.department_name, DATE_FORMAT(o.order_date, '%Y-%m')
     )
     SELECT
@@ -229,11 +231,9 @@ async function getEmployeePerformanceComparison({ employeeId } = {}) {
   return rows;
 }
 
-/**
- * Module 7 & 8: Department-wise sales performance & payroll efficiency report.
- */
-async function getDepartmentPerformance() {
-  const [rows] = await pool.execute(`
+async function getDepartmentPerformance(organizationId) {
+  const [rows] = await pool.execute(
+    `
     SELECT
       d.department_id AS departmentId,
       d.department_name AS department,
@@ -244,25 +244,34 @@ async function getDepartmentPerformance() {
       COALESCE(SUM(CASE WHEN o.status <> 'cancelled' THEN o.total_amount ELSE 0 END), 0) AS totalRevenue,
       COALESCE(ROUND(AVG(CASE WHEN o.status <> 'cancelled' THEN o.total_amount END), 2), 0) AS avgOrderValue
     FROM departments d
-    LEFT JOIN employees e ON d.department_id = e.department_id AND e.deleted_at IS NULL
-    LEFT JOIN orders o ON e.employee_id = o.employee_id AND o.deleted_at IS NULL
+    LEFT JOIN employees e
+      ON d.department_id = e.department_id
+      AND e.organization_id = d.organization_id
+      AND e.deleted_at IS NULL
+    LEFT JOIN orders o
+      ON e.employee_id = o.employee_id
+      AND o.organization_id = d.organization_id
+      AND o.deleted_at IS NULL
+    WHERE d.organization_id = ?
     GROUP BY d.department_id, d.department_name, d.location
     ORDER BY totalRevenue DESC, d.department_id ASC
-  `);
+    `,
+    [Number(organizationId)]
+  );
 
   return rows;
 }
 
-async function getTopCustomersReport() {
-  return customerService.getCustomerLifetimeSpend();
+async function getTopCustomersReport(organizationId) {
+  return customerService.getCustomerLifetimeSpend(organizationId);
 }
 
-async function getProductSalesReport({ limit = 25 } = {}) {
-  return productService.getTopSellingProducts({ limit });
+async function getProductSalesReport(organizationId, { limit = 25 } = {}) {
+  return productService.getTopSellingProducts(organizationId, { limit });
 }
 
-async function getMonthlyRevenueReport() {
-  return orderService.getMonthlyRevenue();
+async function getMonthlyRevenueReport(organizationId) {
+  return orderService.getMonthlyRevenue(organizationId);
 }
 
 module.exports = {

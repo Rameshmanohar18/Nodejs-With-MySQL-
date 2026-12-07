@@ -11,7 +11,7 @@ const getAuditLogs = asyncHandler(async (req, res) => {
     throw new AppError(400, 'userId must be a positive integer.');
   }
 
-  const result = await auditService.getAuditLogs({
+  const result = await auditService.getAuditLogs(req.user.organizationId, {
     page,
     limit,
     offset,

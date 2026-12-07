@@ -5,7 +5,7 @@ const AppError = require('../utils/AppError');
 const JWT_SECRET = process.env.JWT_SECRET || 'dev_sales_analytics_jwt_secret_change_in_prod';
 
 /**
- * Verifies Bearer JWT token and loads active user + role from MySQL.
+ * Verifies Bearer JWT token, active user status, and active organization status.
  */
 async function authenticate(req, _res, next) {
   try {
@@ -29,6 +29,10 @@ async function authenticate(req, _res, next) {
     const [rows] = await pool.execute(
       `SELECT
         u.user_id AS userId,
+        u.organization_id AS organizationId,
+        o.organization_name AS organizationName,
+        o.slug AS organizationSlug,
+        o.status AS organizationStatus,
         u.username,
         u.email,
         u.is_active AS isActive,
@@ -36,6 +40,7 @@ async function authenticate(req, _res, next) {
         r.role_name AS role
        FROM users u
        INNER JOIN roles r ON u.role_id = r.role_id
+       INNER JOIN organizations o ON u.organization_id = o.organization_id
        WHERE u.user_id = ?`,
       [Number(decoded.userId)]
     );
@@ -48,9 +53,15 @@ async function authenticate(req, _res, next) {
     if (!user.isActive) {
       return next(new AppError(403, 'User account is deactivated. Contact an administrator.'));
     }
+    if (user.organizationStatus !== 'active') {
+      return next(new AppError(403, 'Organization is suspended. Access denied.'));
+    }
 
     req.user = {
       userId: user.userId,
+      organizationId: user.organizationId,
+      organizationName: user.organizationName,
+      organizationSlug: user.organizationSlug,
       username: user.username,
       email: user.email,
       role: user.role,
@@ -73,11 +84,23 @@ function authorize(...allowedRoles) {
     }
     if (!allowedRoles.includes(req.user.role)) {
       return next(
-        new AppError(
-          403,
-          `Forbidden: requires one of roles [${allowedRoles.join(', ')}].`
-        )
+        new AppError(403, `Forbidden: requires one of roles [${allowedRoles.join(', ')}].`)
       );
+    }
+    return next();
+  };
+}
+
+/**
+ * Prevents cross-organization access on organization-scoped :id routes.
+ */
+function ensureSameOrganization(paramName = 'id') {
+  return (req, _res, next) => {
+    if (!req.user) {
+      return next(new AppError(401, 'Authentication required.'));
+    }
+    if (Number(req.params[paramName]) !== Number(req.user.organizationId)) {
+      return next(new AppError(403, 'Cross-organization access denied.'));
     }
     return next();
   };
@@ -86,5 +109,6 @@ function authorize(...allowedRoles) {
 module.exports = {
   authenticate,
   authorize,
+  ensureSameOrganization,
   JWT_SECRET
 };

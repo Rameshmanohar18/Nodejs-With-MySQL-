@@ -8,6 +8,10 @@ const swaggerSpec = {
   },
   servers: [
     {
+      url: '/',
+      description: 'Current server'
+    },
+    {
       url: 'http://localhost:5000',
       description: 'Local development server'
     }
@@ -24,11 +28,14 @@ const swaggerSpec = {
   security: [{ bearerAuth: [] }],
   tags: [
     { name: 'Health' },
+    { name: 'Organizations' },
     { name: 'Auth' },
     { name: 'Users' },
     { name: 'Departments' },
     { name: 'Employees' },
+    { name: 'HR' },
     { name: 'Customers' },
+    { name: 'CRM' },
     { name: 'Categories' },
     { name: 'Products' },
     { name: 'Orders' },
@@ -39,6 +46,103 @@ const swaggerSpec = {
     { name: 'AuditLogs' }
   ],
   paths: {
+    '/api/organizations/register': {
+      post: { tags: ['Organizations'], security: [], summary: 'Register new tenant organization + admin user', responses: { 201: { description: 'Organization registered' } } }
+    },
+    '/api/organizations/me': {
+      get: { tags: ['Organizations'], summary: 'Get caller organization details', responses: { 200: { description: 'Organization' } } }
+    },
+    '/api/organizations/{id}/usage': {
+      get: { tags: ['Organizations'], summary: 'Track organization usage metrics', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Usage stats' }, 403: { description: 'Cross-organization access denied' } } }
+    },
+    '/api/organizations/{id}/report': {
+      get: { tags: ['Organizations'], summary: 'Organization-specific executive report', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Report' } } }
+    },
+    '/api/organizations/{id}/status': {
+      patch: { tags: ['Organizations'], summary: 'Activate or suspend organization (admin)', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Status updated' } } }
+    },
+    '/api/employees/without-department': {
+      get: { tags: ['Employees'], summary: 'Find employees with no assigned department', responses: { 200: { description: 'Unassigned employees' } } }
+    },
+    '/api/employees/onboard': {
+      post: { tags: ['Employees'], summary: 'Onboard new employee with salary & employment history', responses: { 201: { description: 'Onboarded' } } }
+    },
+    '/api/employees/{id}/offboard': {
+      post: { tags: ['Employees'], summary: 'Offboard employee and deactivate user access', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Offboarded' } } }
+    },
+    '/api/employees/{id}/transfer-department': {
+      post: { tags: ['Employees'], summary: 'Transfer employee department with history log', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Transferred' } } }
+    },
+    '/api/employees/{id}/manager': {
+      patch: { tags: ['Employees'], summary: 'Reassign employee manager', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Reassigned' } } }
+    },
+    '/api/employees/{id}/revise-salary': {
+      post: { tags: ['Employees'], summary: 'Revise employee salary and append salary history', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Salary revised' } } }
+    },
+    '/api/employees/{id}/salary-history': {
+      get: { tags: ['Employees'], summary: 'Get employee salary revision history', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Salary history' } } }
+    },
+    '/api/employees/{id}/history': {
+      get: { tags: ['Employees'], summary: 'Get employee employment history', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Employment history' } } }
+    },
+    '/api/employees/reports/department-transfers': {
+      get: { tags: ['Employees'], summary: 'Department transfer report', responses: { 200: { description: 'Transfer report' } } }
+    },
+    '/api/hr/attendance': {
+      get: { tags: ['HR'], summary: 'List attendance records', responses: { 200: { description: 'Attendance list' } } },
+      post: { tags: ['HR'], summary: 'Record daily employee attendance', responses: { 201: { description: 'Attendance recorded' } } }
+    },
+    '/api/hr/attendance/summary': {
+      get: { tags: ['HR'], summary: 'Conditional aggregation attendance summary', responses: { 200: { description: 'Summary' } } }
+    },
+    '/api/hr/leaves': {
+      get: { tags: ['HR'], summary: 'List leave requests', responses: { 200: { description: 'Leave requests' } } },
+      post: { tags: ['HR'], summary: 'Submit leave request', responses: { 201: { description: 'Submitted' } } }
+    },
+    '/api/hr/leaves/{id}/review': {
+      patch: { tags: ['HR'], summary: 'Approve or reject pending leave request (conditional transition)', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Reviewed' }, 409: { description: 'Already reviewed' } } }
+    },
+    '/api/crm/leads': {
+      get: { tags: ['CRM'], summary: 'List CRM leads', responses: { 200: { description: 'Leads' } } },
+      post: { tags: ['CRM'], summary: 'Create CRM lead', responses: { 201: { description: 'Lead created' } } }
+    },
+    '/api/crm/leads/{id}/assign': {
+      patch: { tags: ['CRM'], summary: 'Assign lead to sales employee', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Assigned' } } }
+    },
+    '/api/crm/leads/{id}/status': {
+      patch: { tags: ['CRM'], summary: 'Update lead pipeline status', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Status updated' } } }
+    },
+    '/api/crm/leads/{id}/follow-up': {
+      patch: { tags: ['CRM'], summary: 'Schedule next follow-up for lead', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Follow-up scheduled' } } }
+    },
+    '/api/crm/leads/{id}/convert': {
+      post: { tags: ['CRM'], summary: 'Convert lead into customer atomically', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 201: { description: 'Lead converted' }, 409: { description: 'Already converted' } } }
+    },
+    '/api/crm/interactions': {
+      get: { tags: ['CRM'], summary: 'List customer/lead interaction history', responses: { 200: { description: 'Interactions' } } },
+      post: { tags: ['CRM'], summary: 'Record customer or lead interaction', responses: { 201: { description: 'Recorded' } } }
+    },
+    '/api/crm/follow-ups': {
+      get: { tags: ['CRM'], summary: 'List scheduled follow-ups', responses: { 200: { description: 'Follow-ups' } } }
+    },
+    '/api/crm/analytics/segmentation': {
+      get: { tags: ['CRM'], summary: 'Customer value segmentation', responses: { 200: { description: 'Segmentation' } } }
+    },
+    '/api/crm/analytics/high-value': {
+      get: { tags: ['CRM'], summary: 'High-value customer identification', responses: { 200: { description: 'High-value customers' } } }
+    },
+    '/api/crm/analytics/churn': {
+      get: { tags: ['CRM'], summary: 'Customer churn & inactivity analysis', responses: { 200: { description: 'Churn analysis' } } }
+    },
+    '/api/crm/analytics/purchase-frequency': {
+      get: { tags: ['CRM'], summary: 'Purchase frequency & inter-order gap analysis (LAG)', responses: { 200: { description: 'Purchase frequency' } } }
+    },
+    '/api/crm/analytics/clv': {
+      get: { tags: ['CRM'], summary: 'Customer lifetime value (CLV)', responses: { 200: { description: 'CLV rankings' } } }
+    },
+    '/api/crm/analytics/acquisition': {
+      get: { tags: ['CRM'], summary: 'Customer acquisition & lead conversion report', responses: { 200: { description: 'Acquisition report' } } }
+    },
     '/api/health': {
       get: {
         tags: ['Health'],

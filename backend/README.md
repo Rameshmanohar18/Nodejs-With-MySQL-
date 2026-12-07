@@ -1,8 +1,8 @@
-# Sales & Employee Analytics API
+# Enterprise Sales Intelligence Platform — Backend (V2 Modules 1–3 + Release 1 Core)
 
-Full 8-module, 13-table Node.js + Express.js + MySQL REST API built from [flow.md](../flow.md).
+Node.js + Express.js + MySQL REST API implementing **V2 Modules 1–3** (Multi-Tenant Organizations, Advanced Employee & HR Management, Advanced CRM) on top of the Release 1 core modules from [flow.md](../flow.md).
 
-## Setup
+## Quick Start
 
 1. Configure MySQL and JWT settings in `.env` (see `.env.example`):
    ```env
@@ -18,7 +18,7 @@ Full 8-module, 13-table Node.js + Express.js + MySQL REST API built from [flow.m
    ```bash
    npm install
    ```
-3. Initialize and seed all 13 tables:
+3. Initialize and seed all **20 tables**:
    ```bash
    npm run db:init
    ```
@@ -26,24 +26,27 @@ Full 8-module, 13-table Node.js + Express.js + MySQL REST API built from [flow.m
    ```bash
    npm run dev
    ```
-5. Open interactive Swagger docs at `http://localhost:5000/api-docs`.
+5. Open Swagger UI at `http://localhost:5000/api-docs`.
 
-## Seeded Demo Accounts (Password: `Password@123`)
+## Seeded Demo Tenants & Accounts (Password: `Password@123`)
 
-| Username | Email | Role |
-| -------- | ----- | ---- |
-| `admin` | `admin@company.com` | `admin` |
-| `vikram` | `vikram@company.com` | `manager` |
-| `ananya` | `ananya@company.com` | `sales` |
-| `ramesh` | `ramesh@company.com` | `analyst` |
+| Organization | Username | Email | Role |
+| ------------ | -------- | ----- | ---- |
+| `Apex Corp India` (Org 1) | `admin` | `admin@company.com` | `admin` |
+| `Apex Corp India` (Org 1) | `vikram` | `vikram@company.com` | `manager` |
+| `Apex Corp India` (Org 1) | `ananya` | `ananya@company.com` | `sales` |
+| `Apex Corp India` (Org 1) | `ramesh` | `ramesh@company.com` | `analyst` |
+| `Beta Retail Holdings` (Org 2) | `beta_admin` | `admin@betaretail.in` | `admin` |
 
-## Implemented Modules (8 Modules / 13 Tables)
+## V2 Modules 1–3 Implemented
 
-1. **Organization & Employees** (`/api/departments`, `/api/employees`): CRUD, search, salary `BETWEEN` filtering, managerless filter, recursive CTE reporting hierarchy, soft delete, salary aggregations, and window-function ranking.
-2. **Authentication & RBAC** (`/api/auth`, `/api/users`): `bcrypt` hashing, JWT auth, role-based access control (`admin`, `manager`, `sales`, `analyst`), and user activation/deactivation.
-3. **Customers** (`/api/customers`): Registration, updates, city search, inactive/never-ordered customers, lifetime spend ranking, and repeat buyers.
-4. **Products & Inventory** (`/api/categories`, `/api/products`): Categories, low-stock alerts, unsold products, top-selling analytics, negative-stock prevention, and `inventory_transactions` history.
-5. **Sales & Orders** (`/api/orders`): Transactional multi-item orders with discounts, `idempotencyKey` duplicate prevention, `FOR UPDATE` locking + deadlock retry, status updates, and stock-restoring cancellation.
-6. **Payments** (`/api/payments`): Payment attempt tracking, duplicate `paymentReference` prevention, unpaid order detection, and revenue by payment method.
-7. **Employee Performance & Targets** (`/api/targets`, `/api/analytics`): Monthly sales targets vs actuals, target achievers, monthly revenue rankings, and `LAG()` month-over-month comparison.
-8. **Audit & Reporting** (`/api/audit-logs`, `/api/reports`): Immutable `audit_logs` trail and multi-table management reports.
+1. **Multi-Tenant Organization Management** (`/api/organizations`):
+   - `POST /api/organizations/register` (atomic org + org admin creation)
+   - `GET /api/organizations/me`, `GET /api/organizations/:id`, `GET /api/organizations/:id/usage`, `GET /api/organizations/:id/report`, `PATCH /api/organizations/:id/status`
+   - Strict `organization_id` isolation across every query, composite unique constraints, and `ensureSameOrganization` protection.
+2. **Advanced Employee & HR Management** (`/api/employees`, `/api/hr`):
+   - Onboarding (`POST /api/employees/onboard`), offboarding (`POST /api/employees/:id/offboard`), department transfers (`POST /api/employees/:id/transfer-department`), manager reassignment (`PATCH /api/employees/:id/manager`), salary revisions (`POST /api/employees/:id/revise-salary`), salary & employment history (`GET /api/employees/:id/salary-history`, `GET /api/employees/:id/history`), department transfer reports, unassigned employees (`GET /api/employees/without-department`), and recursive CTE hierarchy (`GET /api/employees/hierarchy`).
+   - Attendance tracking & conditional summary (`/api/hr/attendance`, `/api/hr/attendance/summary`) and leave requests with conditional approval (`/api/hr/leaves`, `/api/hr/leaves/:id/review`).
+3. **Advanced CRM** (`/api/crm`, `/api/customers`):
+   - Leads CRUD, assignment, status tracking, follow-up scheduling, atomic lead-to-customer conversion (`POST /api/crm/leads/:id/convert`), customer/lead interaction logs (`/api/crm/interactions`, `/api/crm/follow-ups`).
+   - BI Analytics: segmentation (`/api/crm/analytics/segmentation`), high-value customers (`/api/crm/analytics/high-value`), churn risk (`/api/crm/analytics/churn`), purchase frequency & inter-order gaps (`/api/crm/analytics/purchase-frequency`), CLV (`/api/crm/analytics/clv`), and acquisition funnel (`/api/crm/analytics/acquisition`).

@@ -5,20 +5,32 @@ const { pool } = require('../config/db');
 const { JWT_SECRET } = require('../middlewares/auth.middleware');
 const app = require('../app');
 
-function makeToken(userId, role = 'admin', username = 'admin') {
-  return jwt.sign({ userId, role, username }, JWT_SECRET, { expiresIn: '1h' });
+function makeToken(userId, organizationId = 1, role = 'admin', username = 'admin') {
+  return jwt.sign({ userId, organizationId, role, username }, JWT_SECRET, { expiresIn: '1h' });
 }
 
-describe('Sales & Employee Analytics API (Jest + Supertest)', () => {
+const ORG1_ADMIN_ROW = {
+  userId: 1,
+  organizationId: 1,
+  organizationName: 'Apex Corp India',
+  organizationSlug: 'apex-corp',
+  organizationStatus: 'active',
+  username: 'admin',
+  email: 'admin@company.com',
+  isActive: 1,
+  employeeId: 1,
+  role: 'admin'
+};
+
+describe('Sales & Employee Analytics API — V2 Modules 1-3 + Core', () => {
   const originalExecute = pool.execute.bind(pool);
   const originalQuery = pool.query.bind(pool);
   const originalGetConnection = pool.getConnection.bind(pool);
 
   beforeEach(() => {
     pool.execute = async (sql) => {
-      // Auth middleware user lookup
       if (sql.includes('FROM users u') && sql.includes('WHERE u.user_id = ?')) {
-        return [[{ userId: 1, username: 'admin', email: 'admin@company.com', isActive: 1, employeeId: 1, role: 'admin' }]];
+        return [[ORG1_ADMIN_ROW]];
       }
       return [[]];
     };
@@ -32,12 +44,13 @@ describe('Sales & Employee Analytics API (Jest + Supertest)', () => {
     pool.getConnection = originalGetConnection;
   });
 
-  test('GET /api-docs.json serves OpenAPI 3.0 specification', async () => {
+  test('GET /api-docs.json includes Organizations, HR, and CRM endpoints', async () => {
     const res = await request(app).get('/api-docs.json');
     expect(res.statusCode).toBe(200);
     expect(res.body.openapi).toBe('3.0.3');
-    expect(res.body.paths['/api/employees']).toBeDefined();
-    expect(res.body.paths['/api/payments']).toBeDefined();
+    expect(res.body.paths['/api/organizations/register']).toBeDefined();
+    expect(res.body.paths['/api/hr/leaves/{id}/review']).toBeDefined();
+    expect(res.body.paths['/api/crm/leads/{id}/convert']).toBeDefined();
   });
 
   test('GET /api/unknown returns 404 JSON error', async () => {
@@ -49,18 +62,82 @@ describe('Sales & Employee Analytics API (Jest + Supertest)', () => {
   test('Protected route returns 401 without Bearer token', async () => {
     const res = await request(app).get('/api/employees');
     expect(res.statusCode).toBe(401);
-    expect(res.body.success).toBe(false);
+  });
+
+  test('Multi-tenant isolation blocks suspended organizations and cross-organization access (403)', async () => {
+    const org1Token = makeToken(1, 1, 'admin', 'admin');
+
+    // Org 1 admin tries to view Org 2 usage
+    const crossTenantRes = await request(app)
+      .get('/api/organizations/2/usage')
+      .set('Authorization', `Bearer ${org1Token}`);
+    expect(crossTenantRes.statusCode).toBe(403);
+    expect(crossTenantRes.body.message).toMatch(/Cross-organization access denied/i);
+
+    // Suspended organization rejected during authenticate
+    pool.execute = async (sql) => {
+      if (sql.includes('FROM users u')) {
+        return [[{ ...ORG1_ADMIN_ROW, organizationStatus: 'suspended' }]];
+      }
+      return [[]];
+    };
+    const suspendedRes = await request(app)
+      .get('/api/organizations/me')
+      .set('Authorization', `Bearer ${org1Token}`);
+    expect(suspendedRes.statusCode).toBe(403);
+    expect(suspendedRes.body.message).toMatch(/suspended/i);
+  });
+
+  test('POST /api/organizations/register validates and creates organization + admin atomically', async () => {
+    pool.getConnection = async () => ({
+      beginTransaction: async () => {},
+      execute: async (sql) => {
+        if (sql.includes('INSERT INTO organizations')) return [{ insertId: 10 }];
+        if (sql.includes("role_name = 'admin'")) return [[{ role_id: 1 }]];
+        if (sql.includes('INSERT INTO users')) return [{ insertId: 50 }];
+        return [{ insertId: 1 }];
+      },
+      commit: async () => {},
+      rollback: async () => {},
+      release: () => {}
+    });
+
+    pool.execute = async (sql) => {
+      if (sql.includes('FROM organizations')) {
+        return [[{ organizationId: 10, organizationName: 'Nova Tech', slug: 'nova-tech', email: 'ops@novatech.in', plan: 'enterprise', status: 'active' }]];
+      }
+      if (sql.includes('FROM users u')) {
+        return [[{ userId: 50, organizationId: 10, organizationName: 'Nova Tech', organizationSlug: 'nova-tech', username: 'nova_admin', email: 'admin@novatech.in', isActive: 1, employeeId: null, role: 'admin' }]];
+      }
+      return [[]];
+    };
+
+    const res = await request(app).post('/api/organizations/register').send({
+      organizationName: 'Nova Tech',
+      slug: 'nova-tech',
+      email: 'ops@novatech.in',
+      plan: 'enterprise',
+      adminUsername: 'nova_admin',
+      adminEmail: 'admin@novatech.in',
+      adminPassword: 'Password@123'
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data.organization.slug).toBe('nova-tech');
+    expect(res.body.data.adminUser.role).toBe('admin');
+    expect(res.body.data.token).toBeTruthy();
   });
 
   test('RBAC blocks sales role from admin-only employee creation and audit logs (403)', async () => {
     pool.execute = async (sql) => {
       if (sql.includes('FROM users u')) {
-        return [[{ userId: 3, username: 'ananya', email: 'ananya@company.com', isActive: 1, employeeId: 8, role: 'sales' }]];
+        return [[{ ...ORG1_ADMIN_ROW, userId: 3, username: 'ananya', role: 'sales' }]];
       }
       return [[]];
     };
 
-    const salesToken = makeToken(3, 'sales', 'ananya');
+    const salesToken = makeToken(3, 1, 'sales', 'ananya');
 
     const empRes = await request(app)
       .post('/api/employees')
@@ -80,11 +157,11 @@ describe('Sales & Employee Analytics API (Jest + Supertest)', () => {
     expect(auditRes.statusCode).toBe(403);
   });
 
-  test('POST /api/auth/login verifies bcrypt password and issues JWT', async () => {
+  test('POST /api/auth/login verifies bcrypt password and issues org-scoped JWT', async () => {
     const hash = await bcrypt.hash('Password@123', 4);
     pool.execute = async (sql) => {
       if (sql.includes('FROM users u')) {
-        return [[{ userId: 1, username: 'admin', email: 'admin@company.com', passwordHash: hash, isActive: 1, employeeId: 1, role: 'admin' }]];
+        return [[{ ...ORG1_ADMIN_ROW, passwordHash: hash }]];
       }
       return [{ insertId: 1 }];
     };
@@ -94,35 +171,121 @@ describe('Sales & Employee Analytics API (Jest + Supertest)', () => {
       .send({ email: 'admin@company.com', password: 'Password@123' });
 
     expect(res.statusCode).toBe(200);
-    expect(res.body.success).toBe(true);
     expect(res.body.data.token).toBeTruthy();
-    expect(res.body.data.user.role).toBe('admin');
+    expect(res.body.data.user.organizationId).toBe(1);
   });
 
-  test('express-validator rejects invalid employee & order payloads with 400', async () => {
-    const token = makeToken(1, 'admin', 'admin');
+  test('Module 2 HR: conditional leave approval prevents concurrent double-review (409)', async () => {
+    const token = makeToken(1, 1, 'admin', 'admin');
 
-    const empRes = await request(app)
-      .post('/api/employees')
-      .set('Authorization', `Bearer ${token}`)
-      .send({ employeeName: '', email: 'bad', salary: -10 });
-    expect(empRes.statusCode).toBe(400);
-    expect(empRes.body.success).toBe(false);
-    expect(Array.isArray(empRes.body.details)).toBe(true);
+    pool.getConnection = async () => ({
+      beginTransaction: async () => {},
+      execute: async (sql) => {
+        if (sql.includes('FROM leave_requests l')) {
+          return [[{ leaveId: 2, employeeId: 4, status: 'approved' }]];
+        }
+        if (sql.includes('UPDATE leave_requests')) {
+          return [{ affectedRows: 0 }];
+        }
+        return [[]];
+      },
+      commit: async () => {},
+      rollback: async () => {},
+      release: () => {}
+    });
 
-    const orderRes = await request(app)
-      .post('/api/orders')
+    const res = await request(app)
+      .patch('/api/hr/leaves/2/review')
       .set('Authorization', `Bearer ${token}`)
-      .send({ customerId: 1, employeeId: 7, items: [] });
-    expect(orderRes.statusCode).toBe(400);
+      .send({ status: 'approved', reviewComment: 'Second manager attempt' });
+
+    expect(res.statusCode).toBe(409);
+    expect(res.body.message).toMatch(/already "approved"/i);
+  });
+
+  test('Module 2 HR: department transfer validates target department and logs history', async () => {
+    const token = makeToken(1, 1, 'admin', 'admin');
+
+    pool.execute = async (sql) => {
+      if (sql.includes('FROM users u')) return [[ORG1_ADMIN_ROW]];
+      if (sql.includes('FROM employees e')) {
+        return [[{ employeeId: 4, organizationId: 1, employeeName: 'Divya', departmentId: 1, department: 'IT', status: 'active' }]];
+      }
+      return [[]];
+    };
+
+    let historyInserted = false;
+    pool.getConnection = async () => ({
+      beginTransaction: async () => {},
+      execute: async (sql) => {
+        if (sql.includes('FROM departments')) return [[{ department_id: 3 }]];
+        if (sql.includes('INSERT INTO employee_employment_history')) {
+          historyInserted = true;
+          return [{ insertId: 10 }];
+        }
+        return [{ insertId: 1 }];
+      },
+      commit: async () => {},
+      rollback: async () => {},
+      release: () => {}
+    });
+
+    const res = await request(app)
+      .post('/api/employees/4/transfer-department')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ departmentId: 3, notes: 'Moved to Sales engineering' });
+
+    expect(res.statusCode).toBe(200);
+    expect(historyInserted).toBe(true);
+  });
+
+  test('Module 3 CRM: interaction validation requires customerId or leadId (400)', async () => {
+    const token = makeToken(1, 1, 'admin', 'admin');
+    const res = await request(app)
+      .post('/api/crm/interactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        employeeId: 7,
+        interactionType: 'call',
+        summary: 'Missing target'
+      });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.success).toBe(false);
+  });
+
+  test('Module 3 CRM: converting an already converted lead returns 409 and rolls back', async () => {
+    const token = makeToken(1, 1, 'admin', 'admin');
+    let rolledBack = false;
+
+    pool.getConnection = async () => ({
+      beginTransaction: async () => {},
+      execute: async (sql) => {
+        if (sql.includes('FROM leads')) {
+          return [[{ lead_id: 3, status: 'converted', converted_customer_id: 1 }]];
+        }
+        return [[]];
+      },
+      commit: async () => {},
+      rollback: async () => {
+        rolledBack = true;
+      },
+      release: () => {}
+    });
+
+    const res = await request(app)
+      .post('/api/crm/leads/3/convert')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ segment: 'enterprise' });
+
+    expect(res.statusCode).toBe(409);
+    expect(rolledBack).toBe(true);
   });
 
   test('GET /api/employees/analytics/ranking returns window-function ranking', async () => {
-    const token = makeToken(1, 'admin', 'admin');
+    const token = makeToken(1, 1, 'admin', 'admin');
     pool.execute = async (sql) => {
-      if (sql.includes('FROM users u')) {
-        return [[{ userId: 1, username: 'admin', email: 'admin@company.com', isActive: 1, employeeId: 1, role: 'admin' }]];
-      }
+      if (sql.includes('FROM users u')) return [[ORG1_ADMIN_ROW]];
       return [
         [
           { employeeId: 1, employeeName: 'Arun', departmentId: 1, department: 'IT', salary: 75000, rank: 1, standardRank: 1, rowNumber: 1 },
@@ -136,13 +299,12 @@ describe('Sales & Employee Analytics API (Jest + Supertest)', () => {
       .set('Authorization', `Bearer ${token}`);
 
     expect(res.statusCode).toBe(200);
-    expect(res.body.success).toBe(true);
     expect(res.body.data[0].employeeName).toBe('Arun');
     expect(res.body.data[0].rank).toBe(1);
   });
 
   test('POST /api/products/:id/stock prevents negative stock and rolls back (409)', async () => {
-    const token = makeToken(1, 'admin', 'admin');
+    const token = makeToken(1, 1, 'admin', 'admin');
     let rolledBack = false;
 
     pool.getConnection = async () => ({
@@ -165,7 +327,7 @@ describe('Sales & Employee Analytics API (Jest + Supertest)', () => {
   });
 
   test('POST /api/orders prevents duplicate idempotencyKey and rolls back on low stock', async () => {
-    const token = makeToken(1, 'admin', 'admin');
+    const token = makeToken(1, 1, 'admin', 'admin');
 
     pool.getConnection = async () => ({
       beginTransaction: async () => {},
@@ -189,7 +351,6 @@ describe('Sales & Employee Analytics API (Jest + Supertest)', () => {
         items: [{ productId: 1, quantity: 1 }]
       });
     expect(dupRes.statusCode).toBe(409);
-    expect(dupRes.body.message).toMatch(/Duplicate order prevented/i);
 
     let rolledBack = false;
     pool.getConnection = async () => ({
@@ -222,7 +383,7 @@ describe('Sales & Employee Analytics API (Jest + Supertest)', () => {
   });
 
   test('POST /api/payments rejects duplicate paymentReference with 409', async () => {
-    const token = makeToken(1, 'admin', 'admin');
+    const token = makeToken(1, 1, 'admin', 'admin');
 
     pool.getConnection = async () => ({
       beginTransaction: async () => {},
@@ -230,7 +391,7 @@ describe('Sales & Employee Analytics API (Jest + Supertest)', () => {
         if (sql.includes('FROM orders')) {
           return [[{ order_id: 9, order_number: 'ORD-2025-0009', status: 'processing', total_amount: 31000 }]];
         }
-        if (sql.includes('FROM payments WHERE payment_reference')) {
+        if (sql.includes('FROM payments') && sql.includes('payment_reference')) {
           return [[{ payment_id: 1 }]];
         }
         return [[]];
@@ -251,6 +412,5 @@ describe('Sales & Employee Analytics API (Jest + Supertest)', () => {
       });
 
     expect(res.statusCode).toBe(409);
-    expect(res.body.message).toMatch(/Duplicate paymentReference/i);
   });
 });

@@ -1,7 +1,7 @@
 const { validationResult, body } = require('express-validator');
 const AppError = require('../utils/AppError');
 
-const EMPLOYEE_STATUSES = ['active', 'inactive', 'on_leave'];
+const EMPLOYEE_STATUSES = ['active', 'inactive', 'on_leave', 'offboarded'];
 const ORDER_STATUSES = ['pending', 'processing', 'completed', 'cancelled'];
 const PAYMENT_METHODS = ['card', 'upi', 'bank_transfer', 'cash'];
 const PAYMENT_STATUSES = ['pending', 'success', 'failed', 'refunded'];
@@ -23,9 +23,6 @@ function handleValidationErrors(req, _res, next) {
   return next();
 }
 
-/**
- * Validates that a route parameter (default :id) is a positive integer.
- */
 function validateIdParam(paramName = 'id') {
   return (req, _res, next) => {
     if (!isPositiveInt(req.params[paramName])) {
@@ -36,9 +33,6 @@ function validateIdParam(paramName = 'id') {
   };
 }
 
-/**
- * Normalizes pagination query parameters (page, limit) with safe bounds.
- */
 function parsePagination(query, defaultLimit = 20, maxLimit = 100) {
   const page = query.page !== undefined ? Number(query.page) : 1;
   const limit = query.limit !== undefined ? Number(query.limit) : defaultLimit;
@@ -53,7 +47,23 @@ function parsePagination(query, defaultLimit = 20, maxLimit = 100) {
   return { page, limit, offset: (page - 1) * limit };
 }
 
+const organizationRegisterValidation = [
+  body('organizationName').trim().isLength({ min: 2, max: 150 }).withMessage('is required'),
+  body('slug')
+    .trim()
+    .matches(/^[a-z0-9-]+$/)
+    .withMessage('must contain lowercase letters, numbers, and hyphens only'),
+  body('email').trim().isEmail().withMessage('must be a valid email'),
+  body('plan').optional().isIn(['free', 'standard', 'enterprise']).withMessage('invalid plan'),
+  body('adminUsername').trim().isLength({ min: 3, max: 60 }).withMessage('must be 3-60 characters'),
+  body('adminEmail').trim().isEmail().withMessage('must be a valid email'),
+  body('adminPassword').isString().isLength({ min: 6 }).withMessage('must be at least 6 characters'),
+  handleValidationErrors
+];
+
 const registerValidation = [
+  body('organizationId').optional().isInt({ min: 1 }).withMessage('must be a positive integer'),
+  body('organizationSlug').optional().trim().notEmpty(),
   body('username').trim().isLength({ min: 3, max: 60 }).withMessage('must be 3-60 characters'),
   body('email').trim().isEmail().withMessage('must be a valid email address'),
   body('password').isString().isLength({ min: 6 }).withMessage('must be at least 6 characters'),
@@ -67,6 +77,7 @@ const registerValidation = [
 
 const loginValidation = [
   body('password').notEmpty().withMessage('password is required'),
+  body('organizationSlug').optional().trim().notEmpty(),
   body().custom((value) => {
     if (!value || (!value.email && !value.username)) {
       throw new Error('Either email or username is required');
@@ -92,9 +103,9 @@ const employeeValidation = (isUpdate = false) => [
     .isFloat({ gt: 0 })
     .withMessage('salary must be a positive number'),
   body('departmentId')
-    [isUpdate ? 'optional' : 'exists']()
+    .optional({ values: 'null' })
     .isInt({ min: 1 })
-    .withMessage('departmentId must be a positive integer'),
+    .withMessage('departmentId must be a positive integer or null'),
   body('managerId')
     .optional({ values: 'null' })
     .isInt({ min: 1 })
@@ -110,6 +121,79 @@ const employeeValidation = (isUpdate = false) => [
   body().custom((value) => {
     if (isUpdate && (!value || Object.keys(value).length === 0)) {
       throw new Error('Request body must contain at least one updatable field');
+    }
+    return true;
+  }),
+  handleValidationErrors
+];
+
+const salaryRevisionValidation = [
+  body('newSalary').isFloat({ gt: 0 }).withMessage('newSalary must be greater than 0'),
+  body('changeReason').optional({ values: 'null' }).isString(),
+  body('effectiveDate')
+    .optional()
+    .matches(/^\d{4}-\d{2}-\d{2}$/)
+    .withMessage('effectiveDate must be YYYY-MM-DD'),
+  handleValidationErrors
+];
+
+const departmentTransferValidation = [
+  body('departmentId').isInt({ min: 1 }).withMessage('departmentId must be a positive integer'),
+  body('notes').optional({ values: 'null' }).isString(),
+  handleValidationErrors
+];
+
+const attendanceValidation = [
+  body('employeeId').isInt({ min: 1 }).withMessage('employeeId must be a positive integer'),
+  body('attendanceDate')
+    .matches(/^\d{4}-\d{2}-\d{2}$/)
+    .withMessage('attendanceDate must be YYYY-MM-DD'),
+  body('status')
+    .isIn(['present', 'absent', 'half_day', 'leave'])
+    .withMessage('status must be present, absent, half_day, or leave'),
+  body('checkIn').optional({ values: 'null' }).matches(/^\d{2}:\d{2}(:\d{2})?$/),
+  body('checkOut').optional({ values: 'null' }).matches(/^\d{2}:\d{2}(:\d{2})?$/),
+  body('notes').optional({ values: 'null' }).isString(),
+  handleValidationErrors
+];
+
+const leaveValidation = [
+  body('employeeId').isInt({ min: 1 }).withMessage('employeeId must be a positive integer'),
+  body('leaveType')
+    .isIn(['annual', 'sick', 'casual', 'unpaid'])
+    .withMessage('leaveType must be annual, sick, casual, or unpaid'),
+  body('startDate').matches(/^\d{4}-\d{2}-\d{2}$/).withMessage('startDate must be YYYY-MM-DD'),
+  body('endDate').matches(/^\d{4}-\d{2}-\d{2}$/).withMessage('endDate must be YYYY-MM-DD'),
+  body('reason').optional({ values: 'null' }).isString(),
+  handleValidationErrors
+];
+
+const leadValidation = [
+  body('leadName').trim().notEmpty().withMessage('leadName is required'),
+  body('email').trim().isEmail().withMessage('email must be valid'),
+  body('city').trim().notEmpty().withMessage('city is required'),
+  body('phone').optional({ values: 'null' }).trim().isLength({ min: 6, max: 25 }),
+  body('company').optional({ values: 'null' }).trim().isString(),
+  body('source').optional().trim().notEmpty(),
+  body('status')
+    .optional()
+    .isIn(['new', 'contacted', 'qualified', 'proposal', 'converted', 'lost']),
+  body('assignedTo').optional({ values: 'null' }).isInt({ min: 1 }),
+  body('estimatedValue').optional().isFloat({ min: 0 }),
+  handleValidationErrors
+];
+
+const interactionValidation = [
+  body('employeeId').isInt({ min: 1 }).withMessage('employeeId must be a positive integer'),
+  body('customerId').optional({ values: 'null' }).isInt({ min: 1 }),
+  body('leadId').optional({ values: 'null' }).isInt({ min: 1 }),
+  body('interactionType')
+    .isIn(['call', 'email', 'meeting', 'demo', 'follow_up'])
+    .withMessage('interactionType must be call, email, meeting, demo, or follow_up'),
+  body('summary').trim().notEmpty().withMessage('summary is required'),
+  body().custom((value) => {
+    if (!value || (!value.customerId && !value.leadId)) {
+      throw new Error('Either customerId or leadId must be provided');
     }
     return true;
   }),
@@ -139,6 +223,7 @@ const customerValidation = (isUpdate = false) => [
     .trim()
     .notEmpty()
     .withMessage('city is required'),
+  body('segment').optional().trim().notEmpty(),
   body('isActive').optional().isBoolean().withMessage('isActive must be boolean'),
   body().custom((value) => {
     if (isUpdate && (!value || Object.keys(value).length === 0)) {
@@ -242,9 +327,16 @@ module.exports = {
   handleValidationErrors,
   validateIdParam,
   parsePagination,
+  organizationRegisterValidation,
   registerValidation,
   loginValidation,
   employeeValidation,
+  salaryRevisionValidation,
+  departmentTransferValidation,
+  attendanceValidation,
+  leaveValidation,
+  leadValidation,
+  interactionValidation,
   departmentValidation,
   customerValidation,
   categoryValidation,

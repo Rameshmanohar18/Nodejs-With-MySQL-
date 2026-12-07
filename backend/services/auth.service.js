@@ -12,6 +12,7 @@ function signToken(user) {
   return jwt.sign(
     {
       userId: user.userId,
+      organizationId: user.organizationId,
       username: user.username,
       role: user.role
     },
@@ -21,9 +22,44 @@ function signToken(user) {
 }
 
 /**
- * Registers a new user with bcrypt password hashing and role lookup.
+ * Registers a user inside an active organization (defaults to org 1 if omitted).
  */
-async function register({ username, email, password, roleName = 'sales', employeeId = null }, ipAddress = null) {
+async function register(
+  { organizationId, organizationSlug, username, email, password, roleName = 'sales', employeeId = null },
+  ipAddress = null
+) {
+  let orgRows;
+  if (organizationSlug) {
+    [orgRows] = await pool.execute(
+      'SELECT organization_id, status FROM organizations WHERE slug = ?',
+      [organizationSlug.trim().toLowerCase()]
+    );
+  } else {
+    const targetOrgId = organizationId ? Number(organizationId) : 1;
+    [orgRows] = await pool.execute(
+      'SELECT organization_id, status FROM organizations WHERE organization_id = ?',
+      [targetOrgId]
+    );
+  }
+
+  if (orgRows.length === 0) {
+    throw new AppError(404, 'Target organization not found.');
+  }
+  if (orgRows[0].status !== 'active') {
+    throw new AppError(403, 'Cannot register user in a suspended organization.');
+  }
+  const resolvedOrgId = orgRows[0].organization_id;
+
+  if (employeeId !== null && employeeId !== undefined) {
+    const [empRows] = await pool.execute(
+      'SELECT employee_id FROM employees WHERE employee_id = ? AND organization_id = ? AND deleted_at IS NULL',
+      [Number(employeeId), resolvedOrgId]
+    );
+    if (empRows.length === 0) {
+      throw new AppError(400, 'Employee does not exist in the target organization.');
+    }
+  }
+
   const [roleRows] = await pool.execute('SELECT role_id, role_name FROM roles WHERE role_name = ?', [
     roleName
   ]);
@@ -33,19 +69,21 @@ async function register({ username, email, password, roleName = 'sales', employe
 
   const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
   const [result] = await pool.execute(
-    `INSERT INTO users (username, email, password_hash, role_id, employee_id)
-     VALUES (?, ?, ?, ?, ?)`,
+    `INSERT INTO users (organization_id, username, email, password_hash, role_id, employee_id)
+     VALUES (?, ?, ?, ?, ?, ?)`,
     [
+      resolvedOrgId,
       username.trim(),
       email.trim().toLowerCase(),
       passwordHash,
       roleRows[0].role_id,
-      employeeId !== null ? Number(employeeId) : null
+      employeeId !== null && employeeId !== undefined ? Number(employeeId) : null
     ]
   );
 
-  const user = await getUserById(result.insertId);
+  const user = await getUserById(result.insertId, resolvedOrgId);
   await logAudit({
+    organizationId: resolvedOrgId,
     userId: user.userId,
     action: 'REGISTER',
     entityType: 'user',
@@ -59,34 +97,55 @@ async function register({ username, email, password, roleName = 'sales', employe
 }
 
 /**
- * Authenticates a user by username or email and returns a signed JWT.
+ * Authenticates a user by email or username (optionally scoped by organizationSlug) and issues JWT.
  */
-async function login({ username, email, password }, ipAddress = null) {
-  const identifier = email ? email.trim().toLowerCase() : username.trim();
-  const column = email ? 'u.email' : 'u.username';
+async function login({ username, email, organizationSlug, password }, ipAddress = null) {
+  let query;
+  let params;
 
-  const [rows] = await pool.execute(
-    `SELECT
+  const baseSelect = `
+    SELECT
       u.user_id AS userId,
+      u.organization_id AS organizationId,
+      o.organization_name AS organizationName,
+      o.slug AS organizationSlug,
+      o.status AS organizationStatus,
       u.username,
       u.email,
       u.password_hash AS passwordHash,
       u.is_active AS isActive,
       u.employee_id AS employeeId,
       r.role_name AS role
-     FROM users u
-     INNER JOIN roles r ON u.role_id = r.role_id
-     WHERE ${column} = ?`,
-    [identifier]
-  );
+    FROM users u
+    INNER JOIN roles r ON u.role_id = r.role_id
+    INNER JOIN organizations o ON u.organization_id = o.organization_id
+  `;
 
+  if (email) {
+    query = `${baseSelect} WHERE u.email = ?`;
+    params = [email.trim().toLowerCase()];
+  } else if (organizationSlug) {
+    query = `${baseSelect} WHERE u.username = ? AND o.slug = ?`;
+    params = [username.trim(), organizationSlug.trim().toLowerCase()];
+  } else {
+    query = `${baseSelect} WHERE u.username = ? LIMIT 2`;
+    params = [username.trim()];
+  }
+
+  const [rows] = await pool.execute(query, params);
   if (rows.length === 0) {
     throw new AppError(401, 'Invalid credentials.');
+  }
+  if (rows.length > 1) {
+    throw new AppError(400, 'Multiple organizations match this username. Provide email or organizationSlug.');
   }
 
   const userRecord = rows[0];
   if (!userRecord.isActive) {
     throw new AppError(403, 'Account is deactivated. Contact an administrator.');
+  }
+  if (userRecord.organizationStatus !== 'active') {
+    throw new AppError(403, 'Organization is suspended. Contact platform support.');
   }
 
   const passwordValid = await bcrypt.compare(password, userRecord.passwordHash);
@@ -96,6 +155,9 @@ async function login({ username, email, password }, ipAddress = null) {
 
   const user = {
     userId: userRecord.userId,
+    organizationId: userRecord.organizationId,
+    organizationName: userRecord.organizationName,
+    organizationSlug: userRecord.organizationSlug,
     username: userRecord.username,
     email: userRecord.email,
     role: userRecord.role,
@@ -104,6 +166,7 @@ async function login({ username, email, password }, ipAddress = null) {
   };
 
   await logAudit({
+    organizationId: user.organizationId,
     userId: user.userId,
     action: 'LOGIN',
     entityType: 'user',
@@ -116,10 +179,11 @@ async function login({ username, email, password }, ipAddress = null) {
 }
 
 /**
- * Records a user logout event in audit logs.
+ * Logs a user logout event in audit logs.
  */
-async function logout(userId, ipAddress = null) {
+async function logout(organizationId, userId, ipAddress = null) {
   await logAudit({
+    organizationId,
     userId,
     action: 'LOGOUT',
     entityType: 'user',
@@ -130,12 +194,15 @@ async function logout(userId, ipAddress = null) {
 }
 
 /**
- * Fetches a single user profile without passwordHash.
+ * Fetches a user profile strictly scoped to organizationId.
  */
-async function getUserById(userId) {
+async function getUserById(userId, organizationId) {
   const [rows] = await pool.execute(
     `SELECT
       u.user_id AS userId,
+      u.organization_id AS organizationId,
+      o.organization_name AS organizationName,
+      o.slug AS organizationSlug,
       u.username,
       u.email,
       u.is_active AS isActive,
@@ -145,13 +212,14 @@ async function getUserById(userId) {
       u.created_at AS createdAt
      FROM users u
      INNER JOIN roles r ON u.role_id = r.role_id
+     INNER JOIN organizations o ON u.organization_id = o.organization_id
      LEFT JOIN employees e ON u.employee_id = e.employee_id
-     WHERE u.user_id = ?`,
-    [Number(userId)]
+     WHERE u.user_id = ? AND u.organization_id = ?`,
+    [Number(userId), Number(organizationId)]
   );
 
   if (rows.length === 0) {
-    throw new AppError(404, `User with id ${userId} not found.`);
+    throw new AppError(404, `User with id ${userId} not found in your organization.`);
   }
 
   return {
@@ -161,12 +229,13 @@ async function getUserById(userId) {
 }
 
 /**
- * Lists all user accounts (admin).
+ * Lists all users within the admin's organization.
  */
-async function getUsers() {
+async function getUsers(organizationId) {
   const [rows] = await pool.execute(
     `SELECT
       u.user_id AS userId,
+      u.organization_id AS organizationId,
       u.username,
       u.email,
       u.is_active AS isActive,
@@ -175,22 +244,25 @@ async function getUsers() {
       u.created_at AS createdAt
      FROM users u
      INNER JOIN roles r ON u.role_id = r.role_id
-     ORDER BY u.user_id ASC`
+     WHERE u.organization_id = ?
+     ORDER BY u.user_id ASC`,
+    [Number(organizationId)]
   );
   return rows.map((r) => ({ ...r, isActive: Boolean(r.isActive) }));
 }
 
 /**
- * Activates or deactivates a user account (admin).
+ * Activates or deactivates a user inside the admin's organization.
  */
-async function updateUserStatus(userId, isActive, actorUserId, ipAddress = null) {
-  await getUserById(userId);
-  await pool.execute('UPDATE users SET is_active = ? WHERE user_id = ?', [
-    Boolean(isActive),
-    Number(userId)
-  ]);
+async function updateUserStatus(organizationId, userId, isActive, actorUserId, ipAddress = null) {
+  await getUserById(userId, organizationId);
+  await pool.execute(
+    'UPDATE users SET is_active = ? WHERE user_id = ? AND organization_id = ?',
+    [Boolean(isActive), Number(userId), Number(organizationId)]
+  );
 
   await logAudit({
+    organizationId,
     userId: actorUserId,
     action: 'STATUS_CHANGE',
     entityType: 'user',
@@ -199,25 +271,26 @@ async function updateUserStatus(userId, isActive, actorUserId, ipAddress = null)
     ipAddress
   });
 
-  return getUserById(userId);
+  return getUserById(userId, organizationId);
 }
 
 /**
- * Updates a user's role (admin).
+ * Updates a user's role inside the admin's organization.
  */
-async function updateUserRole(userId, roleName, actorUserId, ipAddress = null) {
-  await getUserById(userId);
+async function updateUserRole(organizationId, userId, roleName, actorUserId, ipAddress = null) {
+  await getUserById(userId, organizationId);
   const [roles] = await pool.execute('SELECT role_id FROM roles WHERE role_name = ?', [roleName]);
   if (roles.length === 0) {
     throw new AppError(400, `Role "${roleName}" does not exist.`);
   }
 
-  await pool.execute('UPDATE users SET role_id = ? WHERE user_id = ?', [
-    roles[0].role_id,
-    Number(userId)
-  ]);
+  await pool.execute(
+    'UPDATE users SET role_id = ? WHERE user_id = ? AND organization_id = ?',
+    [roles[0].role_id, Number(userId), Number(organizationId)]
+  );
 
   await logAudit({
+    organizationId,
     userId: actorUserId,
     action: 'UPDATE',
     entityType: 'user',
@@ -226,10 +299,11 @@ async function updateUserRole(userId, roleName, actorUserId, ipAddress = null) {
     ipAddress
   });
 
-  return getUserById(userId);
+  return getUserById(userId, organizationId);
 }
 
 module.exports = {
+  signToken,
   register,
   login,
   logout,
