@@ -1,10 +1,10 @@
-# Sales & Employee Analytics Backend
+# Sales & Employee Analytics API
 
-Node.js + Express.js + MySQL backend implementing the **Sales & Employee Analytics System** described in [Readme.md](../Readme.md).
+Full 8-module, 13-table Node.js + Express.js + MySQL REST API built from [flow.md](../flow.md).
 
 ## Setup
 
-1. Configure MySQL credentials in `.env` (copied from `.env.example`):
+1. Configure MySQL and JWT settings in `.env` (see `.env.example`):
    ```env
    PORT=5000
    DB_HOST=localhost
@@ -12,12 +12,13 @@ Node.js + Express.js + MySQL backend implementing the **Sales & Employee Analyti
    DB_USER=root
    DB_PASSWORD=your_password
    DB_NAME=sales_analytics
+   JWT_SECRET=your_jwt_secret
    ```
 2. Install dependencies:
    ```bash
    npm install
    ```
-3. Initialize and seed the database (`schema.sql` + `seed.sql`):
+3. Initialize and seed all 13 tables:
    ```bash
    npm run db:init
    ```
@@ -25,31 +26,24 @@ Node.js + Express.js + MySQL backend implementing the **Sales & Employee Analyti
    ```bash
    npm run dev
    ```
+5. Open interactive Swagger docs at `http://localhost:5000/api-docs`.
 
-## API Endpoints
+## Seeded Demo Accounts (Password: `Password@123`)
 
-| Method | Endpoint | Purpose |
-| ------ | -------- | ------- |
-| GET | `/health` | Health & MySQL connection check |
-| GET | `/api/employees` | List employees (supports `page`, `limit`, `departmentId`, `status`, `minSalary`, `search`) |
-| GET | `/api/employees/:id` | Get single employee with department and manager |
-| POST | `/api/employees` | Create employee |
-| PUT | `/api/employees/:id` | Update employee |
-| DELETE | `/api/employees/:id` | Delete employee |
-| GET | `/api/employees/analytics/salary` | Salary aggregations, subqueries, and salary bands |
-| GET | `/api/employees/analytics/ranking` | Window-function ranking (`DENSE_RANK`, `RANK`, `ROW_NUMBER`) |
-| GET | `/api/departments` | List departments with headcount and salary stats |
-| GET | `/api/departments/empty` | Departments with zero employees (`NOT EXISTS`) |
-| POST | `/api/departments` | Create department |
-| GET | `/api/customers` | List customers with order totals |
-| GET | `/api/customers/inactive` | Customers without orders |
-| POST | `/api/customers` | Create customer |
-| GET | `/api/products` | List products |
-| GET | `/api/products/analytics/top-selling` | Top-selling products by revenue and units |
-| POST | `/api/products` | Create product |
-| GET | `/api/orders` | List orders |
-| GET | `/api/orders/:id` | Get order with line items |
-| POST | `/api/orders` | Create order atomically (transaction + `FOR UPDATE` stock deduction) |
-| GET | `/api/orders/analytics/monthly` | Monthly revenue, running total, and `LAG()` MoM comparison |
-| GET | `/api/reports/employee-sales` | Multi-table join report |
-| GET | `/api/reports/department-salary-share` | Department payroll share % (`CTE` + `SUM() OVER ()`) |
+| Username | Email | Role |
+| -------- | ----- | ---- |
+| `admin` | `admin@company.com` | `admin` |
+| `vikram` | `vikram@company.com` | `manager` |
+| `ananya` | `ananya@company.com` | `sales` |
+| `ramesh` | `ramesh@company.com` | `analyst` |
+
+## Implemented Modules (8 Modules / 13 Tables)
+
+1. **Organization & Employees** (`/api/departments`, `/api/employees`): CRUD, search, salary `BETWEEN` filtering, managerless filter, recursive CTE reporting hierarchy, soft delete, salary aggregations, and window-function ranking.
+2. **Authentication & RBAC** (`/api/auth`, `/api/users`): `bcrypt` hashing, JWT auth, role-based access control (`admin`, `manager`, `sales`, `analyst`), and user activation/deactivation.
+3. **Customers** (`/api/customers`): Registration, updates, city search, inactive/never-ordered customers, lifetime spend ranking, and repeat buyers.
+4. **Products & Inventory** (`/api/categories`, `/api/products`): Categories, low-stock alerts, unsold products, top-selling analytics, negative-stock prevention, and `inventory_transactions` history.
+5. **Sales & Orders** (`/api/orders`): Transactional multi-item orders with discounts, `idempotencyKey` duplicate prevention, `FOR UPDATE` locking + deadlock retry, status updates, and stock-restoring cancellation.
+6. **Payments** (`/api/payments`): Payment attempt tracking, duplicate `paymentReference` prevention, unpaid order detection, and revenue by payment method.
+7. **Employee Performance & Targets** (`/api/targets`, `/api/analytics`): Monthly sales targets vs actuals, target achievers, monthly revenue rankings, and `LAG()` month-over-month comparison.
+8. **Audit & Reporting** (`/api/audit-logs`, `/api/reports`): Immutable `audit_logs` trail and multi-table management reports.

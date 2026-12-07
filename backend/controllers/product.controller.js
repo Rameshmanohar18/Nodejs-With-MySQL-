@@ -5,9 +5,13 @@ const AppError = require('../utils/AppError');
 
 const getProducts = asyncHandler(async (req, res) => {
   const { page, limit, offset } = parsePagination(req.query);
-  const { category } = req.query;
+  const { categoryId, category, search } = req.query;
 
-  const result = await productService.getProducts({ page, limit, offset, category });
+  if (categoryId !== undefined && (!Number.isInteger(Number(categoryId)) || Number(categoryId) <= 0)) {
+    throw new AppError(400, 'categoryId must be a positive integer.');
+  }
+
+  const result = await productService.getProducts({ page, limit, offset, categoryId, category, search });
   res.json({
     success: true,
     data: result.products,
@@ -15,11 +19,69 @@ const getProducts = asyncHandler(async (req, res) => {
   });
 });
 
+const getProductById = asyncHandler(async (req, res) => {
+  const product = await productService.getProductById(req.params.id);
+  res.json({
+    success: true,
+    data: product
+  });
+});
+
 const createProduct = asyncHandler(async (req, res) => {
-  const product = await productService.createProduct(req.body);
+  const product = await productService.createProduct(req.body, req.user?.userId, req.ip);
   res.status(201).json({
     success: true,
     data: product
+  });
+});
+
+const updateProduct = asyncHandler(async (req, res) => {
+  const product = await productService.updateProduct(
+    req.params.id,
+    req.body,
+    req.user?.userId,
+    req.ip
+  );
+  res.json({
+    success: true,
+    data: product
+  });
+});
+
+const adjustProductStock = asyncHandler(async (req, res) => {
+  const result = await productService.adjustProductStock(
+    req.params.id,
+    req.body,
+    req.user?.userId,
+    req.ip
+  );
+  res.json({
+    success: true,
+    data: result
+  });
+});
+
+const getInventoryHistory = asyncHandler(async (req, res) => {
+  const history = await productService.getInventoryHistory(req.params.id);
+  res.json({
+    success: true,
+    data: history
+  });
+});
+
+const getLowStockProducts = asyncHandler(async (_req, res) => {
+  const products = await productService.getLowStockProducts();
+  res.json({
+    success: true,
+    data: products
+  });
+});
+
+const getUnsoldProducts = asyncHandler(async (_req, res) => {
+  const products = await productService.getUnsoldProducts();
+  res.json({
+    success: true,
+    data: products
   });
 });
 
@@ -38,6 +100,12 @@ const getTopSellingProducts = asyncHandler(async (req, res) => {
 
 module.exports = {
   getProducts,
+  getProductById,
   createProduct,
+  updateProduct,
+  adjustProductStock,
+  getInventoryHistory,
+  getLowStockProducts,
+  getUnsoldProducts,
   getTopSellingProducts
 };

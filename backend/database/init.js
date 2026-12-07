@@ -26,7 +26,12 @@ async function initDatabase() {
     console.log('Running seed.sql...');
     await connection.query(seedSql);
 
-    console.log('Database initialized and seeded successfully.');
+    const bcrypt = require('bcrypt');
+    const rounds = Number(process.env.BCRYPT_SALT_ROUNDS) || 10;
+    const demoHash = await bcrypt.hash('Password@123', rounds);
+    await connection.query('UPDATE sales_analytics.users SET password_hash = ?', [demoHash]);
+
+    console.log('Database initialized and seeded successfully (13 tables).');
   } finally {
     await connection.end();
   }

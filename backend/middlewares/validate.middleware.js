@@ -1,17 +1,26 @@
+const { validationResult, body } = require('express-validator');
 const AppError = require('../utils/AppError');
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const EMPLOYEE_STATUSES = ['active', 'inactive', 'on_leave'];
 const ORDER_STATUSES = ['pending', 'processing', 'completed', 'cancelled'];
+const PAYMENT_METHODS = ['card', 'upi', 'bank_transfer', 'cash'];
+const PAYMENT_STATUSES = ['pending', 'success', 'failed', 'refunded'];
 
 function isPositiveInt(value) {
   const num = Number(value);
   return Number.isInteger(num) && num > 0;
 }
 
-function isNonEmptyString(value) {
-  return typeof value === 'string' && value.trim().length > 0;
+/**
+ * Collects express-validator results and throws a unified 400 AppError.
+ */
+function handleValidationErrors(req, _res, next) {
+  const result = validationResult(req);
+  if (!result.isEmpty()) {
+    const details = result.array().map((err) => `${err.path}: ${err.msg}`);
+    return next(new AppError(400, 'Validation failed.', details));
+  }
+  return next();
 }
 
 /**
@@ -44,150 +53,204 @@ function parsePagination(query, defaultLimit = 20, maxLimit = 100) {
   return { page, limit, offset: (page - 1) * limit };
 }
 
-/**
- * Validates employee creation or partial update payloads.
- */
-function validateEmployeeBody(isUpdate = false) {
-  return (req, _res, next) => {
-    const body = req.body || {};
-    const errors = [];
+const registerValidation = [
+  body('username').trim().isLength({ min: 3, max: 60 }).withMessage('must be 3-60 characters'),
+  body('email').trim().isEmail().withMessage('must be a valid email address'),
+  body('password').isString().isLength({ min: 6 }).withMessage('must be at least 6 characters'),
+  body('roleName')
+    .optional()
+    .isIn(['sales', 'analyst'])
+    .withMessage('self-registration roleName must be sales or analyst'),
+  body('employeeId').optional({ values: 'null' }).isInt({ min: 1 }).withMessage('must be a positive integer'),
+  handleValidationErrors
+];
 
-    if (!isUpdate || body.employeeName !== undefined) {
-      if (!isNonEmptyString(body.employeeName)) {
-        errors.push('employeeName is required and must be a non-empty string.');
-      }
+const loginValidation = [
+  body('password').notEmpty().withMessage('password is required'),
+  body().custom((value) => {
+    if (!value || (!value.email && !value.username)) {
+      throw new Error('Either email or username is required');
     }
+    return true;
+  }),
+  handleValidationErrors
+];
 
-    if (!isUpdate || body.email !== undefined) {
-      if (!isNonEmptyString(body.email) || !EMAIL_REGEX.test(body.email.trim())) {
-        errors.push('email is required and must be a valid email address.');
-      }
+const employeeValidation = (isUpdate = false) => [
+  body('employeeName')
+    [isUpdate ? 'optional' : 'exists']()
+    .trim()
+    .notEmpty()
+    .withMessage('employeeName must be a non-empty string'),
+  body('email')
+    [isUpdate ? 'optional' : 'exists']()
+    .trim()
+    .isEmail()
+    .withMessage('email must be a valid email address'),
+  body('salary')
+    [isUpdate ? 'optional' : 'exists']()
+    .isFloat({ gt: 0 })
+    .withMessage('salary must be a positive number'),
+  body('departmentId')
+    [isUpdate ? 'optional' : 'exists']()
+    .isInt({ min: 1 })
+    .withMessage('departmentId must be a positive integer'),
+  body('managerId')
+    .optional({ values: 'null' })
+    .isInt({ min: 1 })
+    .withMessage('managerId must be a positive integer or null'),
+  body('joiningDate')
+    [isUpdate ? 'optional' : 'exists']()
+    .matches(/^\d{4}-\d{2}-\d{2}$/)
+    .withMessage('joiningDate must be in YYYY-MM-DD format'),
+  body('status')
+    .optional()
+    .isIn(EMPLOYEE_STATUSES)
+    .withMessage(`status must be one of: ${EMPLOYEE_STATUSES.join(', ')}`),
+  body().custom((value) => {
+    if (isUpdate && (!value || Object.keys(value).length === 0)) {
+      throw new Error('Request body must contain at least one updatable field');
     }
+    return true;
+  }),
+  handleValidationErrors
+];
 
-    if (!isUpdate || body.salary !== undefined) {
-      const salary = Number(body.salary);
-      if (!Number.isFinite(salary) || salary <= 0) {
-        errors.push('salary is required and must be a positive number.');
-      }
+const departmentValidation = [
+  body('departmentName').trim().notEmpty().withMessage('departmentName is required'),
+  body('location').trim().notEmpty().withMessage('location is required'),
+  handleValidationErrors
+];
+
+const customerValidation = (isUpdate = false) => [
+  body('customerName')
+    [isUpdate ? 'optional' : 'exists']()
+    .trim()
+    .notEmpty()
+    .withMessage('customerName is required'),
+  body('email')
+    [isUpdate ? 'optional' : 'exists']()
+    .trim()
+    .isEmail()
+    .withMessage('email must be valid'),
+  body('phone').optional({ values: 'null' }).trim().isLength({ min: 6, max: 25 }),
+  body('city')
+    [isUpdate ? 'optional' : 'exists']()
+    .trim()
+    .notEmpty()
+    .withMessage('city is required'),
+  body('isActive').optional().isBoolean().withMessage('isActive must be boolean'),
+  body().custom((value) => {
+    if (isUpdate && (!value || Object.keys(value).length === 0)) {
+      throw new Error('Request body must contain at least one updatable field');
     }
+    return true;
+  }),
+  handleValidationErrors
+];
 
-    if (!isUpdate || body.departmentId !== undefined) {
-      if (!isPositiveInt(body.departmentId)) {
-        errors.push('departmentId is required and must be a positive integer.');
-      }
-    }
+const categoryValidation = [
+  body('categoryName').trim().notEmpty().withMessage('categoryName is required'),
+  body('description').optional({ values: 'null' }).isString(),
+  handleValidationErrors
+];
 
-    if (body.managerId !== undefined && body.managerId !== null) {
-      if (!isPositiveInt(body.managerId)) {
-        errors.push('managerId must be a positive integer or null.');
-      }
-    }
+const productValidation = (isUpdate = false) => [
+  body('productName')
+    [isUpdate ? 'optional' : 'exists']()
+    .trim()
+    .notEmpty()
+    .withMessage('productName is required'),
+  body('categoryId')
+    [isUpdate ? 'optional' : 'exists']()
+    .isInt({ min: 1 })
+    .withMessage('categoryId must be a positive integer'),
+  body('sku')
+    [isUpdate ? 'optional' : 'exists']()
+    .trim()
+    .notEmpty()
+    .withMessage('sku is required'),
+  body('price')
+    [isUpdate ? 'optional' : 'exists']()
+    .isFloat({ min: 0 })
+    .withMessage('price must be a non-negative number'),
+  body('stockQuantity')
+    .optional()
+    .isInt({ min: 0 })
+    .withMessage('stockQuantity must be a non-negative integer'),
+  body('reorderLevel')
+    .optional()
+    .isInt({ min: 0 })
+    .withMessage('reorderLevel must be a non-negative integer'),
+  body('isActive').optional().isBoolean().withMessage('isActive must be boolean'),
+  handleValidationErrors
+];
 
-    if (!isUpdate || body.joiningDate !== undefined) {
-      if (!isNonEmptyString(body.joiningDate) || !DATE_REGEX.test(body.joiningDate.trim())) {
-        errors.push('joiningDate is required in YYYY-MM-DD format.');
-      }
-    }
+const stockAdjustmentValidation = [
+  body('transactionType')
+    .isIn(['IN', 'OUT', 'ADJUSTMENT'])
+    .withMessage('transactionType must be IN, OUT, or ADJUSTMENT'),
+  body('quantity')
+    .isInt({ min: 1 })
+    .withMessage('quantity must be a positive integer'),
+  body('notes').optional({ values: 'null' }).isString(),
+  handleValidationErrors
+];
 
-    if (body.status !== undefined && !EMPLOYEE_STATUSES.includes(body.status)) {
-      errors.push(`status must be one of: ${EMPLOYEE_STATUSES.join(', ')}.`);
-    }
+const orderValidation = [
+  body('customerId').isInt({ min: 1 }).withMessage('customerId must be a positive integer'),
+  body('employeeId').isInt({ min: 1 }).withMessage('employeeId must be a positive integer'),
+  body('status')
+    .optional()
+    .isIn(ORDER_STATUSES)
+    .withMessage(`status must be one of: ${ORDER_STATUSES.join(', ')}`),
+  body('discountAmount')
+    .optional()
+    .isFloat({ min: 0 })
+    .withMessage('discountAmount must be a non-negative number'),
+  body('idempotencyKey').optional({ values: 'null' }).trim().isLength({ min: 1, max: 100 }),
+  body('items').isArray({ min: 1 }).withMessage('items must be a non-empty array'),
+  body('items.*.productId').isInt({ min: 1 }).withMessage('productId must be a positive integer'),
+  body('items.*.quantity').isInt({ min: 1 }).withMessage('quantity must be a positive integer'),
+  handleValidationErrors
+];
 
-    if (isUpdate && Object.keys(body).length === 0) {
-      errors.push('Request body must contain at least one updatable field.');
-    }
+const paymentValidation = [
+  body('orderId').isInt({ min: 1 }).withMessage('orderId must be a positive integer'),
+  body('paymentReference').trim().notEmpty().withMessage('paymentReference is required'),
+  body('amount').isFloat({ gt: 0 }).withMessage('amount must be greater than 0'),
+  body('paymentMethod')
+    .isIn(PAYMENT_METHODS)
+    .withMessage(`paymentMethod must be one of: ${PAYMENT_METHODS.join(', ')}`),
+  body('status')
+    .optional()
+    .isIn(PAYMENT_STATUSES)
+    .withMessage(`status must be one of: ${PAYMENT_STATUSES.join(', ')}`),
+  handleValidationErrors
+];
 
-    if (errors.length > 0) {
-      return next(new AppError(400, 'Validation failed.', errors));
-    }
-
-    return next();
-  };
-}
-
-/**
- * Validates department creation payload.
- */
-function validateDepartmentBody(req, _res, next) {
-  const { departmentName, location } = req.body || {};
-  const errors = [];
-  if (!isNonEmptyString(departmentName)) errors.push('departmentName is required.');
-  if (!isNonEmptyString(location)) errors.push('location is required.');
-  if (errors.length > 0) return next(new AppError(400, 'Validation failed.', errors));
-  return next();
-}
-
-/**
- * Validates customer creation payload.
- */
-function validateCustomerBody(req, _res, next) {
-  const { customerName, email, city } = req.body || {};
-  const errors = [];
-  if (!isNonEmptyString(customerName)) errors.push('customerName is required.');
-  if (!isNonEmptyString(email) || !EMAIL_REGEX.test(email.trim())) {
-    errors.push('email is required and must be valid.');
-  }
-  if (!isNonEmptyString(city)) errors.push('city is required.');
-  if (errors.length > 0) return next(new AppError(400, 'Validation failed.', errors));
-  return next();
-}
-
-/**
- * Validates product creation payload.
- */
-function validateProductBody(req, _res, next) {
-  const { productName, category, price, stockQuantity } = req.body || {};
-  const errors = [];
-  if (!isNonEmptyString(productName)) errors.push('productName is required.');
-  if (!isNonEmptyString(category)) errors.push('category is required.');
-  if (!Number.isFinite(Number(price)) || Number(price) < 0) {
-    errors.push('price must be a non-negative number.');
-  }
-  if (
-    stockQuantity !== undefined &&
-    (!Number.isInteger(Number(stockQuantity)) || Number(stockQuantity) < 0)
-  ) {
-    errors.push('stockQuantity must be a non-negative integer.');
-  }
-  if (errors.length > 0) return next(new AppError(400, 'Validation failed.', errors));
-  return next();
-}
-
-/**
- * Validates transactional order creation payload.
- */
-function validateOrderBody(req, _res, next) {
-  const { customerId, employeeId, status, items } = req.body || {};
-  const errors = [];
-
-  if (!isPositiveInt(customerId)) errors.push('customerId must be a positive integer.');
-  if (!isPositiveInt(employeeId)) errors.push('employeeId must be a positive integer.');
-  if (status !== undefined && !ORDER_STATUSES.includes(status)) {
-    errors.push(`status must be one of: ${ORDER_STATUSES.join(', ')}.`);
-  }
-  if (!Array.isArray(items) || items.length === 0) {
-    errors.push('items must be a non-empty array of { productId, quantity }.');
-  } else {
-    items.forEach((item, idx) => {
-      if (!item || !isPositiveInt(item.productId)) {
-        errors.push(`items[${idx}].productId must be a positive integer.`);
-      }
-      if (!item || !isPositiveInt(item.quantity)) {
-        errors.push(`items[${idx}].quantity must be a positive integer.`);
-      }
-    });
-  }
-
-  if (errors.length > 0) return next(new AppError(400, 'Validation failed.', errors));
-  return next();
-}
+const targetValidation = [
+  body('employeeId').isInt({ min: 1 }).withMessage('employeeId must be a positive integer'),
+  body('targetMonth')
+    .matches(/^\d{4}-\d{2}$/)
+    .withMessage('targetMonth must be in YYYY-MM format'),
+  body('targetAmount').isFloat({ gt: 0 }).withMessage('targetAmount must be greater than 0'),
+  handleValidationErrors
+];
 
 module.exports = {
+  handleValidationErrors,
   validateIdParam,
   parsePagination,
-  validateEmployeeBody,
-  validateDepartmentBody,
-  validateCustomerBody,
-  validateProductBody,
-  validateOrderBody
+  registerValidation,
+  loginValidation,
+  employeeValidation,
+  departmentValidation,
+  customerValidation,
+  categoryValidation,
+  productValidation,
+  stockAdjustmentValidation,
+  orderValidation,
+  paymentValidation,
+  targetValidation
 };
