@@ -1,52 +1,46 @@
-# Enterprise Sales Intelligence Platform — Backend (V2 Modules 1–3 + Release 1 Core)
+# Sales & Employee Analytics API — Backend Service
 
-Node.js + Express.js + MySQL REST API implementing **V2 Modules 1–3** (Multi-Tenant Organizations, Advanced Employee & HR Management, Advanced CRM) on top of the Release 1 core modules from [flow.md](../flow.md).
+Backend implementation of the **Sales & Employee Analytics Platform** built with **Node.js**, **Express.js**, and **MySQL 8.0+**. For full architecture diagrams, engineering highlights, and project roadmap, see the root [README](../Readme.md).
 
 ## Quick Start
 
-1. Configure MySQL and JWT settings in `.env` (see `.env.example`):
-   ```env
-   PORT=5000
-   DB_HOST=localhost
-   DB_PORT=3306
-   DB_USER=root
-   DB_PASSWORD=your_password
-   DB_NAME=sales_analytics
-   JWT_SECRET=your_jwt_secret
+1. Copy `.env.example` to `.env` and configure your MySQL password and `JWT_SECRET`:
+   ```powershell
+   copy .env.example .env
    ```
-2. Install dependencies:
-   ```bash
+2. Install dependencies and initialize all **20 tables** + **2 views**:
+   ```powershell
    npm install
-   ```
-3. Initialize and seed all **20 tables**:
-   ```bash
    npm run db:init
    ```
-4. Start the server:
-   ```bash
+3. Start the API server:
+   ```powershell
    npm run dev
    ```
-5. Open Swagger UI at `http://localhost:5000/api-docs`.
+4. Verify health and open interactive API documentation:
+   - Health: `http://localhost:5000/api/health`
+   - Swagger UI: `http://localhost:5000/api-docs`
 
-## Seeded Demo Tenants & Accounts (Password: `Password@123`)
+## Available Scripts
 
-| Organization | Username | Email | Role |
-| ------------ | -------- | ----- | ---- |
-| `Apex Corp India` (Org 1) | `admin` | `admin@company.com` | `admin` |
-| `Apex Corp India` (Org 1) | `vikram` | `vikram@company.com` | `manager` |
-| `Apex Corp India` (Org 1) | `ananya` | `ananya@company.com` | `sales` |
-| `Apex Corp India` (Org 1) | `ramesh` | `ramesh@company.com` | `analyst` |
-| `Beta Retail Holdings` (Org 2) | `beta_admin` | `admin@betaretail.in` | `admin` |
+| Command | Description |
+| ------- | ----------- |
+| `npm start` | Start production server (`node server.js`) |
+| `npm run dev` | Start development server with auto-reload (`nodemon server.js`) |
+| `npm run db:init` | Initialize `sales_analytics` schema, views, and seeded demo data |
+| `npm test` | Run Jest + Supertest API test suite (`15` automated tests) |
 
-## V2 Modules 1–3 Implemented
+## Seeded Demo Accounts (Password: `Password@123`)
 
-1. **Multi-Tenant Organization Management** (`/api/organizations`):
-   - `POST /api/organizations/register` (atomic org + org admin creation)
-   - `GET /api/organizations/me`, `GET /api/organizations/:id`, `GET /api/organizations/:id/usage`, `GET /api/organizations/:id/report`, `PATCH /api/organizations/:id/status`
-   - Strict `organization_id` isolation across every query, composite unique constraints, and `ensureSameOrganization` protection.
-2. **Advanced Employee & HR Management** (`/api/employees`, `/api/hr`):
-   - Onboarding (`POST /api/employees/onboard`), offboarding (`POST /api/employees/:id/offboard`), department transfers (`POST /api/employees/:id/transfer-department`), manager reassignment (`PATCH /api/employees/:id/manager`), salary revisions (`POST /api/employees/:id/revise-salary`), salary & employment history (`GET /api/employees/:id/salary-history`, `GET /api/employees/:id/history`), department transfer reports, unassigned employees (`GET /api/employees/without-department`), and recursive CTE hierarchy (`GET /api/employees/hierarchy`).
-   - Attendance tracking & conditional summary (`/api/hr/attendance`, `/api/hr/attendance/summary`) and leave requests with conditional approval (`/api/hr/leaves`, `/api/hr/leaves/:id/review`).
-3. **Advanced CRM** (`/api/crm`, `/api/customers`):
-   - Leads CRUD, assignment, status tracking, follow-up scheduling, atomic lead-to-customer conversion (`POST /api/crm/leads/:id/convert`), customer/lead interaction logs (`/api/crm/interactions`, `/api/crm/follow-ups`).
-   - BI Analytics: segmentation (`/api/crm/analytics/segmentation`), high-value customers (`/api/crm/analytics/high-value`), churn risk (`/api/crm/analytics/churn`), purchase frequency & inter-order gaps (`/api/crm/analytics/purchase-frequency`), CLV (`/api/crm/analytics/clv`), and acquisition funnel (`/api/crm/analytics/acquisition`).
+| Organization | Email | Username | Role |
+| ------------ | ----- | -------- | ---- |
+| `Apex Corp India` (Org 1) | `admin@company.com` | `admin` | `admin` |
+| `Apex Corp India` (Org 1) | `vikram@company.com` | `vikram` | `manager` |
+| `Apex Corp India` (Org 1) | `ananya@company.com` | `ananya` | `sales` |
+| `Apex Corp India` (Org 1) | `ramesh@company.com` | `ramesh` | `analyst` |
+| `Beta Retail Holdings` (Org 2) | `admin@betaretail.in` | `beta_admin` | `admin` |
+
+## Additional Documentation
+
+- [API_Checking.md](./API_Checking.md) — Step-by-step Swagger & Postman testing walkthrough
+- [database/practice_50_queries.sql](./database/practice_50_queries.sql) — 50 verified SQL queries for MySQL Workbench practice
