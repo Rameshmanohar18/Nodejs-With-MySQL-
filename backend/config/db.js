@@ -1,5 +1,10 @@
 const mysql = require('mysql2/promise');
 
+const sslConfig =
+  process.env.DB_SSL === 'true'
+    ? { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED === 'true' }
+    : undefined;
+
 const pool = mysql.createPool({
   host: process.env.DB_HOST || 'localhost',
   port: Number(process.env.DB_PORT) || 3306,
@@ -9,7 +14,8 @@ const pool = mysql.createPool({
   waitForConnections: true,
   connectionLimit: Number(process.env.DB_CONNECTION_LIMIT) || 10,
   queueLimit: 0,
-  decimalNumbers: true
+  decimalNumbers: true,
+  ...(sslConfig ? { ssl: sslConfig } : { allowPublicKeyRetrieval: true })
 });
 
 /**

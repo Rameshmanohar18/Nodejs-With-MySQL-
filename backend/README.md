@@ -8,7 +8,7 @@ Backend implementation of the **Sales & Employee Analytics Platform** built with
    ```powershell
    copy .env.example .env
    ```
-2. Install dependencies and initialize all **20 tables** + **2 views**:
+2. Install dependencies and initialize all **31 tables** + **2 views**:
    ```powershell
    npm install
    npm run db:init
@@ -28,7 +28,7 @@ Backend implementation of the **Sales & Employee Analytics Platform** built with
 | `npm start` | Start production server (`node server.js`) |
 | `npm run dev` | Start development server with auto-reload (`nodemon server.js`) |
 | `npm run db:init` | Initialize `sales_analytics` schema, views, and seeded demo data |
-| `npm test` | Run Jest + Supertest API test suite (`15` automated tests) |
+| `npm test` | Run Jest + Supertest API test suite (`20` automated tests) |
 
 ## Seeded Demo Accounts (Password: `Password@123`)
 

@@ -413,4 +413,155 @@ describe('Sales & Employee Analytics API — V2 Modules 1-3 + Core', () => {
 
     expect(res.statusCode).toBe(409);
   });
+
+  test('GET /api-docs.json includes Modules 4-6 (Sales, Warehouses, Finance)', async () => {
+    const res = await request(app).get('/api-docs.json');
+    expect(res.statusCode).toBe(200);
+    expect(res.body.paths['/api/sales/quotations']).toBeDefined();
+    expect(res.body.paths['/api/warehouses/transfers']).toBeDefined();
+    expect(res.body.paths['/api/finance/refunds']).toBeDefined();
+  });
+
+  test('Module 4 Sales: converting quotation with pending discount returns 409 and rolls back', async () => {
+    const token = makeToken(1, 1, 'admin', 'admin');
+    let rolledBack = false;
+
+    pool.getConnection = async () => ({
+      beginTransaction: async () => {},
+      execute: async (sql) => {
+        if (sql.includes('FROM quotations')) {
+          return [[{ quotation_id: 1, quotation_number: 'QTN-2025-0001', status: 'sent', discount_status: 'pending', valid_until: '2026-12-31' }]];
+        }
+        return [[]];
+      },
+      commit: async () => {},
+      rollback: async () => {
+        rolledBack = true;
+      },
+      release: () => {}
+    });
+
+    const res = await request(app)
+      .post('/api/sales/quotations/1/convert')
+      .set('Authorization', `Bearer ${token}`)
+      .send({});
+
+    expect(res.statusCode).toBe(409);
+    expect(res.body.message).toMatch(/discount status/i);
+    expect(rolledBack).toBe(true);
+  });
+
+  test('Module 4 Orders: partial fulfillment rejects exceeding ordered quantity (400)', async () => {
+    const token = makeToken(1, 1, 'admin', 'admin');
+    let rolledBack = false;
+
+    pool.getConnection = async () => ({
+      beginTransaction: async () => {},
+      execute: async (sql) => {
+        if (sql.includes('FROM orders')) {
+          return [[{ order_id: 9, order_number: 'ORD-2025-0009', status: 'processing', fulfillment_status: 'pending' }]];
+        }
+        if (sql.includes('FROM order_items')) {
+          return [[{ order_item_id: 16, product_id: 6, quantity: 2, fulfilled_quantity: 0, backordered_quantity: 0 }]];
+        }
+        return [[]];
+      },
+      commit: async () => {},
+      rollback: async () => {
+        rolledBack = true;
+      },
+      release: () => {}
+    });
+
+    const res = await request(app)
+      .post('/api/orders/9/fulfill')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        items: [{ productId: 6, fulfilledQuantity: 2, backorderedQuantity: 1 }]
+      });
+
+    expect(res.statusCode).toBe(400);
+    expect(rolledBack).toBe(true);
+  });
+
+  test('Module 5 Warehouses: transfer rejects same warehouse (400) and insufficient available stock (409)', async () => {
+    const token = makeToken(1, 1, 'admin', 'admin');
+
+    const sameRes = await request(app)
+      .post('/api/warehouses/transfers')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ fromWarehouseId: 1, toWarehouseId: 1, productId: 6, quantity: 2 });
+    expect(sameRes.statusCode).toBe(400);
+
+    let rolledBack = false;
+    pool.getConnection = async () => ({
+      beginTransaction: async () => {},
+      execute: async (sql, params) => {
+        if (sql.includes('FROM warehouses')) {
+          return [[{ warehouseId: params[0], warehouseName: `WH-${params[0]}`, isActive: 1 }]];
+        }
+        if (sql.includes('FROM products')) {
+          return [[{ product_id: 6, product_name: 'Standing Desk Converter' }]];
+        }
+        return [[]];
+      },
+      query: async () => [
+        [{ warehouse_id: 1, product_id: 6, quantity_on_hand: 5, reserved_quantity: 3 }]
+      ],
+      commit: async () => {},
+      rollback: async () => {
+        rolledBack = true;
+      },
+      release: () => {}
+    });
+
+    const res = await request(app)
+      .post('/api/warehouses/transfers')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ fromWarehouseId: 1, toWarehouseId: 2, productId: 6, quantity: 4 });
+
+    expect(res.statusCode).toBe(409);
+    expect(res.body.message).toMatch(/Available: 2/i);
+    expect(rolledBack).toBe(true);
+  });
+
+  test('Module 6 Finance: refund rejects amount exceeding remaining refundable balance (409)', async () => {
+    const token = makeToken(1, 1, 'admin', 'admin');
+    let rolledBack = false;
+
+    pool.getConnection = async () => ({
+      beginTransaction: async () => {},
+      execute: async (sql) => {
+        if (sql.includes('FROM payments')) {
+          return [[{ payment_id: 7, order_id: 6, amount: 65500, status: 'success', payment_reference: 'PAY-2025-0006' }]];
+        }
+        if (sql.includes('FROM refunds') && sql.includes('refund_reference')) {
+          return [[]];
+        }
+        if (sql.includes('alreadyRefunded')) {
+          return [[{ alreadyRefunded: 65000 }]];
+        }
+        return [[]];
+      },
+      commit: async () => {},
+      rollback: async () => {
+        rolledBack = true;
+      },
+      release: () => {}
+    });
+
+    const res = await request(app)
+      .post('/api/finance/refunds')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        paymentId: 7,
+        refundReference: 'REF-2025-TEST',
+        amount: 1000,
+        reason: 'Over-limit refund test'
+      });
+
+    expect(res.statusCode).toBe(409);
+    expect(res.body.message).toMatch(/remaining refundable balance \(500\)/i);
+    expect(rolledBack).toBe(true);
+  });
 });

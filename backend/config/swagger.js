@@ -39,6 +39,9 @@ const swaggerSpec = {
     { name: 'Categories' },
     { name: 'Products' },
     { name: 'Orders' },
+    { name: 'SalesPipeline' },
+    { name: 'Warehouses' },
+    { name: 'Finance' },
     { name: 'Payments' },
     { name: 'Targets' },
     { name: 'Analytics' },
@@ -142,6 +145,79 @@ const swaggerSpec = {
     },
     '/api/crm/analytics/acquisition': {
       get: { tags: ['CRM'], summary: 'Customer acquisition & lead conversion report', responses: { 200: { description: 'Acquisition report' } } }
+    },
+    '/api/sales/quotations': {
+      get: { tags: ['SalesPipeline'], summary: 'List sales quotations', responses: { 200: { description: 'Quotations' } } },
+      post: { tags: ['SalesPipeline'], summary: 'Create quotation (auto-flags >10% discount for approval)', responses: { 201: { description: 'Created' } } }
+    },
+    '/api/sales/quotations/{id}/discount-approval': {
+      patch: { tags: ['SalesPipeline'], summary: 'Approve or reject pending quotation discount', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Updated' }, 409: { description: 'Already reviewed' } } }
+    },
+    '/api/sales/quotations/{id}/convert': {
+      post: { tags: ['SalesPipeline'], summary: 'Convert approved quotation into sales order', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 201: { description: 'Converted' }, 409: { description: 'Blocked' } } }
+    },
+    '/api/sales/invoices': {
+      get: { tags: ['SalesPipeline'], summary: 'List invoices', responses: { 200: { description: 'Invoices' } } },
+      post: { tags: ['SalesPipeline'], summary: 'Generate tax-inclusive invoice for order', responses: { 201: { description: 'Created' } } }
+    },
+    '/api/sales/commissions': {
+      get: { tags: ['SalesPipeline'], summary: 'Sales commission report by employee', responses: { 200: { description: 'Commissions' } } }
+    },
+    '/api/orders/{id}/fulfill': {
+      post: { tags: ['Orders'], summary: 'Record partial or full order item fulfillment & backorders', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Fulfillment updated' } } }
+    },
+    '/api/orders/{id}/history': {
+      get: { tags: ['Orders'], summary: 'Order status transition history', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Status history' } } }
+    },
+    '/api/warehouses': {
+      get: { tags: ['Warehouses'], summary: 'List warehouses with stock totals', responses: { 200: { description: 'Warehouses' } } },
+      post: { tags: ['Warehouses'], summary: 'Create warehouse', responses: { 201: { description: 'Created' } } }
+    },
+    '/api/warehouses/transfers': {
+      get: { tags: ['Warehouses'], summary: 'List inter-warehouse stock transfers', responses: { 200: { description: 'Transfers' } } },
+      post: { tags: ['Warehouses'], summary: 'Transfer stock between warehouses atomically', responses: { 201: { description: 'Transferred' }, 409: { description: 'Insufficient available stock' } } }
+    },
+    '/api/warehouses/reservations/reserve': {
+      post: { tags: ['Warehouses'], summary: 'Reserve warehouse stock for pending orders', responses: { 200: { description: 'Reserved' } } }
+    },
+    '/api/warehouses/reservations/release': {
+      post: { tags: ['Warehouses'], summary: 'Release reserved warehouse stock', responses: { 200: { description: 'Released' } } }
+    },
+    '/api/warehouses/{id}/stock/adjust': {
+      post: { tags: ['Warehouses'], summary: 'Adjust warehouse stock (IN, OUT, DAMAGED, RETURNED)', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Adjusted' } } }
+    },
+    '/api/warehouses/analytics/valuation': {
+      get: { tags: ['Warehouses'], summary: 'Stock valuation report across warehouses', responses: { 200: { description: 'Valuation' } } }
+    },
+    '/api/warehouses/analytics/discrepancies': {
+      get: { tags: ['Warehouses'], summary: 'Identify catalog vs warehouse stock discrepancies', responses: { 200: { description: 'Discrepancies' } } }
+    },
+    '/api/warehouses/analytics/reorder-recommendations': {
+      get: { tags: ['Warehouses'], summary: 'Generate reorder recommendations', responses: { 200: { description: 'Recommendations' } } }
+    },
+    '/api/finance/tax-rates': {
+      get: { tags: ['Finance'], summary: 'List tax rates', responses: { 200: { description: 'Tax rates' } } },
+      post: { tags: ['Finance'], summary: 'Create tax rate', responses: { 201: { description: 'Created' } } }
+    },
+    '/api/finance/expenses': {
+      get: { tags: ['Finance'], summary: 'List business expenses', responses: { 200: { description: 'Expenses' } } },
+      post: { tags: ['Finance'], summary: 'Record business expense', responses: { 201: { description: 'Created' } } }
+    },
+    '/api/finance/refunds': {
+      get: { tags: ['Finance'], summary: 'List refunds', responses: { 200: { description: 'Refunds' } } },
+      post: { tags: ['Finance'], summary: 'Process refund with refund-limit validation', responses: { 201: { description: 'Refunded' }, 409: { description: 'Exceeds refundable balance' } } }
+    },
+    '/api/finance/invoices/overdue': {
+      get: { tags: ['Finance'], summary: 'List overdue unpaid/partially-paid invoices', responses: { 200: { description: 'Overdue invoices' } } }
+    },
+    '/api/finance/reconciliation': {
+      get: { tags: ['Finance'], summary: 'Orders, payments, refunds & receivables reconciliation', responses: { 200: { description: 'Reconciliation report' } } }
+    },
+    '/api/finance/customers/{id}/statement': {
+      get: { tags: ['Finance'], summary: 'Customer financial account statement', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Account statement' } } }
+    },
+    '/api/finance/reports/pnl': {
+      get: { tags: ['Finance'], summary: 'Monthly Profit & Loss (gross revenue, discounts, refunds, expenses, net profit)', responses: { 200: { description: 'P&L report' } } }
     },
     '/api/health': {
       get: {

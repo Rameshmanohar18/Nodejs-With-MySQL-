@@ -29,11 +29,11 @@ A production-oriented, multi-tenant **REST API & SQL Analytics Backend** built w
 ```mermaid
 flowchart LR
     Client["Client / Postman / Swagger UI"] --> Middleware["Express Middlewares\n(Logger · JWT Auth · RBAC · Tenant Guard · express-validator)"]
-    Middleware --> Routes["Modular Routes (16 route files · 102 business APIs)"]
+    Middleware --> Routes["Modular Routes (19 route files · 137 business APIs)"]
     Routes --> Controllers["Controllers (HTTP Parsing & Status Codes)"]
     Controllers --> Services["Services (Business Rules & ACID Transactions)"]
     Services --> Repositories["Repositories / Parameterized SQL (mysql2/promise Pool)"]
-    Repositories --> MySQL[("MySQL 8.0+\n20 Tables · 2 Views · Composite Indexes")]
+    Repositories --> MySQL[("MySQL 8.0+\n31 Tables · 2 Views · Composite Indexes")]
 ```
 
 ---
@@ -48,7 +48,7 @@ flowchart LR
 
 ---
 
-## Modules & API Coverage (102 Business Endpoints + 3 System Endpoints)
+## Modules & API Coverage (137 Business Endpoints + 3 System Endpoints)
 
 | Module | Base Paths | Key Capabilities |
 | ------ | ---------- | ---------------- |
@@ -56,22 +56,23 @@ flowchart LR
 | **Auth & User Management** | `/api/auth`, `/api/users` | `register`, `login`, `logout`, `me`, admin user activation/deactivation, role assignment |
 | **Organization, HR & Employees** | `/api/departments`, `/api/employees`, `/api/hr` | Employee onboarding/offboarding, department transfers, manager reassignment, unassigned-dept queries, `WITH RECURSIVE` reporting hierarchy, salary revisions & `LEAD()` history, attendance summaries, conditional leave approval |
 | **Customers & CRM** | `/api/customers`, `/api/crm` | Customer CRUD, inactive/repeat buyers, lead pipeline & assignment, follow-up scheduling, atomic lead-to-customer conversion, interaction logs, segmentation, churn, `LAG()` purchase frequency, CLV & acquisition funnel |
-| **Catalog & Inventory** | `/api/categories`, `/api/products` | Category management, low-stock alerts, never-sold products, top-selling analytics, negative-stock prevention, `inventory_transactions` ledger |
-| **Sales & Orders** | `/api/orders` | Multi-item transactional orders, discounts, `idempotencyKey` deduplication, `FOR UPDATE` stock deduction, status updates, stock-restoring cancellation |
-| **Payments** | `/api/payments` | Multi-attempt payment tracking, duplicate `paymentReference` prevention, unpaid order reconciliation, revenue by payment method |
+| **Catalog & Multi-Warehouse Inventory** | `/api/categories`, `/api/products`, `/api/warehouses` | Low-stock alerts, never-sold products, top-selling analytics, warehouse stock tracking, inter-warehouse transfers (`FOR UPDATE` + deadlock retry), pending-order stock reservations/releases, damaged/returned stock, valuation & discrepancy reports |
+| **Sales Pipeline & Orders** | `/api/sales`, `/api/orders` | Quotations & expiration, `>10%` discount approval workflow, atomic quotation-to-order conversion, partial fulfillment & backorders, order status history, commissions, tax-inclusive invoices |
+| **Finance, Payments & Refunds** | `/api/payments`, `/api/finance` | Multi-attempt payment tracking, duplicate `paymentReference` prevention, tax rates, expenses & categories, strict refund-limit validation, overdue invoices, reconciliation, customer statements, monthly P&L |
 | **Targets, Analytics, Reports & Audit** | `/api/targets`, `/api/analytics`, `/api/reports`, `/api/audit-logs` | Target vs. actuals, department payroll share, `LAG()` MoM revenue & employee performance comparisons, multi-table sales join reports, immutable `audit_logs` |
 
 ---
 
-## Database Design (20 Tables + 2 Views)
+## Database Design (31 Tables + 2 Views)
 
 | Domain | Tables |
 | ------ | ------ |
 | **Multi-Tenancy & Identity** | `organizations`, `roles`, `users` |
 | **Organization & HR** | `departments`, `employees`, `employee_salary_history`, `employee_employment_history`, `employee_attendance`, `leave_requests` |
 | **CRM** | `customers`, `leads`, `customer_interactions` |
-| **Catalog & Inventory** | `categories`, `products`, `inventory_transactions` |
-| **Sales & Payments** | `orders`, `order_items`, `payments` |
+| **Catalog & Warehouses** | `categories`, `products`, `warehouses`, `warehouse_stock`, `stock_transfers`, `inventory_transactions` |
+| **Sales Pipeline & Orders** | `quotations`, `quotation_items`, `orders`, `order_items`, `order_status_history`, `invoices` |
+| **Finance & Payments** | `tax_rates`, `payments`, `refunds`, `expense_categories`, `expenses` |
 | **Analytics & Audit** | `employee_targets`, `audit_logs` |
 | **SQL Views** | `monthly_sales_report`, `employee_performance_summary` |
 
@@ -141,7 +142,7 @@ cd backend
 npm test
 ```
 
-Runs 15 automated tests in [backend/tests/api.test.js](backend/tests/api.test.js) covering OpenAPI spec generation, 401/403 auth & RBAC guards, cross-organization isolation, suspended tenant blocking, `express-validator` errors, conditional leave approval conflicts, CRM lead conversion rollbacks, negative-stock rollbacks, order idempotency, and duplicate payment references (with mocked `mysql2` pool methods).
+Runs 20 automated tests in [backend/tests/api.test.js](backend/tests/api.test.js) covering OpenAPI spec generation, 401/403 auth & RBAC guards, cross-organization isolation, suspended tenant blocking, `express-validator` errors, conditional leave approval conflicts, CRM lead conversion rollbacks, quotation discount-approval gating, partial fulfillment bounds, warehouse transfer stock/reservation locks, refund-limit validation, negative-stock rollbacks, order idempotency, and duplicate payment references (with mocked `mysql2` pool methods).
 
 ### SQL Practice Suite (50 Queries)
 
@@ -162,21 +163,21 @@ Open [backend/database/practice_50_queries.sql](backend/database/practice_50_que
     ├── config/
     │   ├── db.js                                # mysql2/promise connection pool
     │   └── swagger.js                           # OpenAPI 3.0 specification
-    ├── controllers/                             # 14 HTTP request/response controllers
-    ├── services/                                # 14 business logic & transaction services
-    ├── repositories/                            # SQL data-access repositories (org, hr, crm)
-    ├── routes/                                  # 16 Express route modules
+    ├── controllers/                             # 17 HTTP request/response controllers
+    ├── services/                                # 17 business logic & transaction services
+    ├── repositories/                            # SQL data-access repositories (org, hr, crm, sales, warehouse, finance)
+    ├── routes/                                  # 19 Express route modules
     ├── middlewares/                             # Auth/RBAC, validation, error mapper, logger
     ├── utils/                                   # AppError, asyncHandler, withDeadlockRetry
     ├── database/
-    │   ├── schema.sql                           # 20 tables, composite indexes & 2 views
-    │   ├── seed.sql                             # 2 demo organizations, HR, CRM & sales data
+    │   ├── schema.sql                           # 31 tables, composite indexes & 2 views
+    │   ├── seed.sql                             # 2 demo organizations, HR, CRM, warehouse & finance data
     │   ├── init.js                              # Automated DB schema + seed + bcrypt runner
     │   ├── queries.sql                          # Module 1-3 & BI reference queries
     │   ├── practice_50_queries.sql              # 50 verified SQL practice queries
     │   └── migrations/
     └── tests/
-        └── api.test.js                          # Jest + Supertest API test suite (15 tests)
+        └── api.test.js                          # Jest + Supertest API test suite (20 tests)
 ```
 
 ---
@@ -193,7 +194,6 @@ Configured for container/PaaS platforms such as **Railway**, **Render**, or **Go
 
 ## Future Roadmap
 
-- Sales pipeline expansion (`quotations`, `invoices`, `order_status_history`)
-- Multi-warehouse stock allocation & transfers (`warehouses`, `warehouse_stock`, `stock_transfers`)
-- Financial accounting & procurement (`expenses`, `refunds`, `suppliers`, `purchase_orders`)
-- Background job queues with Redis + BullMQ, Docker Compose, and live-MySQL E2E test suite
+- Procurement & suppliers (`suppliers`, `purchase_orders`, `purchase_order_items`, `goods_receipts`)
+- Multi-level approval workflows (`approval_workflows`, `approval_requests`, `approval_actions`)
+- Background job queues with Redis + BullMQ, webhooks, Docker Compose, and live-MySQL E2E test suite

@@ -146,6 +146,22 @@ async function recordPayment(
       ]
     );
 
+    if (status === 'success') {
+      const [invRows] = await connection.execute(
+        'SELECT invoice_id, total_amount, paid_amount FROM invoices WHERE order_id = ? AND organization_id = ? FOR UPDATE',
+        [Number(orderId), Number(organizationId)]
+      );
+      if (invRows.length > 0) {
+        const inv = invRows[0];
+        const newPaid = Number((Number(inv.paid_amount) + Number(amount)).toFixed(2));
+        const newInvStatus = newPaid >= Number(inv.total_amount) ? 'paid' : 'partially_paid';
+        await connection.execute(
+          'UPDATE invoices SET paid_amount = ?, status = ? WHERE invoice_id = ?',
+          [newPaid, newInvStatus, inv.invoice_id]
+        );
+      }
+    }
+
     await logAudit(
       {
         organizationId,

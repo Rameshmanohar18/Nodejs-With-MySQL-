@@ -79,12 +79,30 @@ const getOrderSummary = asyncHandler(async (req, res) => {
   res.json({ success: true, data: summary });
 });
 
+const fulfillOrder = asyncHandler(async (req, res) => {
+  const order = await orderService.fulfillOrderItems(
+    req.user.organizationId,
+    req.params.id,
+    req.body,
+    req.user.userId,
+    req.ip
+  );
+  res.json({ success: true, data: order });
+});
+
+const getOrderHistory = asyncHandler(async (req, res) => {
+  const history = await orderService.getOrderHistory(req.user.organizationId, req.params.id);
+  res.json({ success: true, data: history });
+});
+
 module.exports = {
   getOrders,
   getOrderById,
   createOrder,
   updateOrderStatus,
   cancelOrder,
+  fulfillOrder,
+  getOrderHistory,
   getMonthlyRevenue,
   getOrderSummary
 };

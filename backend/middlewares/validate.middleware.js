@@ -323,6 +323,110 @@ const targetValidation = [
   handleValidationErrors
 ];
 
+const fulfillmentValidation = [
+  body('items').isArray({ min: 1 }).withMessage('items must be a non-empty array'),
+  body('items.*.productId').isInt({ min: 1 }).withMessage('productId must be a positive integer'),
+  body('items.*.fulfilledQuantity')
+    .isInt({ min: 0 })
+    .withMessage('fulfilledQuantity must be a non-negative integer'),
+  body('items.*.backorderedQuantity')
+    .optional()
+    .isInt({ min: 0 })
+    .withMessage('backorderedQuantity must be a non-negative integer'),
+  handleValidationErrors
+];
+
+const quotationValidation = [
+  body('customerId').isInt({ min: 1 }).withMessage('customerId must be a positive integer'),
+  body('employeeId').isInt({ min: 1 }).withMessage('employeeId must be a positive integer'),
+  body('discountAmount')
+    .optional()
+    .isFloat({ min: 0 })
+    .withMessage('discountAmount must be a non-negative number'),
+  body('validUntil')
+    .matches(/^\d{4}-\d{2}-\d{2}$/)
+    .withMessage('validUntil must be YYYY-MM-DD'),
+  body('items').isArray({ min: 1 }).withMessage('items must be a non-empty array'),
+  body('items.*.productId').isInt({ min: 1 }).withMessage('productId must be a positive integer'),
+  body('items.*.quantity').isInt({ min: 1 }).withMessage('quantity must be a positive integer'),
+  handleValidationErrors
+];
+
+const invoiceValidation = [
+  body('orderId').isInt({ min: 1 }).withMessage('orderId must be a positive integer'),
+  body('taxRateId').optional({ values: 'null' }).isInt({ min: 1 }),
+  body('dueDate')
+    .matches(/^\d{4}-\d{2}-\d{2}$/)
+    .withMessage('dueDate must be YYYY-MM-DD'),
+  handleValidationErrors
+];
+
+const warehouseValidation = [
+  body('warehouseName').trim().notEmpty().withMessage('warehouseName is required'),
+  body('code').trim().notEmpty().withMessage('code is required'),
+  body('city').trim().notEmpty().withMessage('city is required'),
+  handleValidationErrors
+];
+
+const warehouseStockAdjustValidation = [
+  body('productId').isInt({ min: 1 }).withMessage('productId must be a positive integer'),
+  body('transactionType')
+    .isIn(['IN', 'OUT', 'DAMAGED', 'RETURNED'])
+    .withMessage('transactionType must be IN, OUT, DAMAGED, or RETURNED'),
+  body('quantity').isInt({ min: 1 }).withMessage('quantity must be a positive integer'),
+  body('notes').optional({ values: 'null' }).isString(),
+  handleValidationErrors
+];
+
+const stockTransferValidation = [
+  body('fromWarehouseId').isInt({ min: 1 }).withMessage('fromWarehouseId must be a positive integer'),
+  body('toWarehouseId').isInt({ min: 1 }).withMessage('toWarehouseId must be a positive integer'),
+  body('productId').isInt({ min: 1 }).withMessage('productId must be a positive integer'),
+  body('quantity').isInt({ min: 1 }).withMessage('quantity must be a positive integer'),
+  body('notes').optional({ values: 'null' }).isString(),
+  handleValidationErrors
+];
+
+const stockReservationValidation = [
+  body('warehouseId').isInt({ min: 1 }).withMessage('warehouseId must be a positive integer'),
+  body('productId').isInt({ min: 1 }).withMessage('productId must be a positive integer'),
+  body('quantity').isInt({ min: 1 }).withMessage('quantity must be a positive integer'),
+  body('orderId').optional({ values: 'null' }).isInt({ min: 1 }),
+  handleValidationErrors
+];
+
+const taxRateValidation = [
+  body('taxName').trim().notEmpty().withMessage('taxName is required'),
+  body('ratePercent').isFloat({ min: 0, max: 100 }).withMessage('ratePercent must be between 0 and 100'),
+  body('isDefault').optional().isBoolean(),
+  handleValidationErrors
+];
+
+const expenseCategoryValidation = [
+  body('categoryName').trim().notEmpty().withMessage('categoryName is required'),
+  body('description').optional({ values: 'null' }).isString(),
+  handleValidationErrors
+];
+
+const expenseValidation = [
+  body('expenseCategoryId').isInt({ min: 1 }).withMessage('expenseCategoryId must be a positive integer'),
+  body('title').trim().notEmpty().withMessage('title is required'),
+  body('amount').isFloat({ gt: 0 }).withMessage('amount must be greater than 0'),
+  body('expenseDate')
+    .matches(/^\d{4}-\d{2}-\d{2}$/)
+    .withMessage('expenseDate must be YYYY-MM-DD'),
+  body('notes').optional({ values: 'null' }).isString(),
+  handleValidationErrors
+];
+
+const refundValidation = [
+  body('paymentId').isInt({ min: 1 }).withMessage('paymentId must be a positive integer'),
+  body('refundReference').trim().notEmpty().withMessage('refundReference is required'),
+  body('amount').isFloat({ gt: 0 }).withMessage('amount must be greater than 0'),
+  body('reason').optional({ values: 'null' }).isString(),
+  handleValidationErrors
+];
+
 module.exports = {
   handleValidationErrors,
   validateIdParam,
@@ -343,6 +447,17 @@ module.exports = {
   productValidation,
   stockAdjustmentValidation,
   orderValidation,
+  fulfillmentValidation,
+  quotationValidation,
+  invoiceValidation,
+  warehouseValidation,
+  warehouseStockAdjustValidation,
+  stockTransferValidation,
+  stockReservationValidation,
+  taxRateValidation,
+  expenseCategoryValidation,
+  expenseValidation,
+  refundValidation,
   paymentValidation,
   targetValidation
 };

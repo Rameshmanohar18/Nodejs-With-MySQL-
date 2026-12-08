@@ -1,7 +1,7 @@
 const express = require('express');
 const orderController = require('../controllers/order.controller');
 const { authenticate, authorize } = require('../middlewares/auth.middleware');
-const { validateIdParam, orderValidation } = require('../middlewares/validate.middleware');
+const { validateIdParam, orderValidation, fulfillmentValidation } = require('../middlewares/validate.middleware');
 
 const router = express.Router();
 
@@ -27,6 +27,15 @@ router.post(
   orderController.createOrder
 );
 router.get('/:id', authenticate, validateIdParam('id'), orderController.getOrderById);
+router.get('/:id/history', authenticate, validateIdParam('id'), orderController.getOrderHistory);
+router.post(
+  '/:id/fulfill',
+  authenticate,
+  authorize('admin', 'manager'),
+  validateIdParam('id'),
+  fulfillmentValidation,
+  orderController.fulfillOrder
+);
 router.patch(
   '/:id/status',
   authenticate,

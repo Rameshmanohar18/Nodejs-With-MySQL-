@@ -1,10 +1,21 @@
 -- ============================================================================
--- Seed Data for V2 Multi-Tenant, HR & CRM Schema (20 Tables)
+-- Seed Data for V2 Multi-Tenant Schema (31 Tables — Modules 1-6)
 -- ============================================================================
 
 USE sales_analytics;
 
 SET FOREIGN_KEY_CHECKS = 0;
+TRUNCATE TABLE refunds;
+TRUNCATE TABLE expenses;
+TRUNCATE TABLE expense_categories;
+TRUNCATE TABLE invoices;
+TRUNCATE TABLE tax_rates;
+TRUNCATE TABLE order_status_history;
+TRUNCATE TABLE quotation_items;
+TRUNCATE TABLE quotations;
+TRUNCATE TABLE stock_transfers;
+TRUNCATE TABLE warehouse_stock;
+TRUNCATE TABLE warehouses;
 TRUNCATE TABLE customer_interactions;
 TRUNCATE TABLE leads;
 TRUNCATE TABLE leave_requests;
@@ -147,40 +158,89 @@ INSERT INTO inventory_transactions (organization_id, product_id, user_id, transa
   (1, 6, 1, 'IN',  8,  0,  8,  'OPENING_STOCK', NULL, 'Initial standing desk stock'),
   (1, 6, 3, 'OUT', -3, 8,  5,  'ORDER', 3, 'Sold across orders 3 and 9');
 
--- 11. Orders & Items
-INSERT INTO orders (order_id, organization_id, order_number, customer_id, employee_id, order_date, status, subtotal_amount, discount_amount, total_amount) VALUES
-  (1,  1, 'ORD-2025-0001', 1, 7,  '2025-01-15 11:20:00', 'completed',  139000.00, 0.00,    139000.00),
-  (2,  1, 'ORD-2025-0002', 2, 8,  '2025-01-24 15:40:00', 'completed',   44000.00, 0.00,     44000.00),
-  (3,  1, 'ORD-2025-0003', 3, 7,  '2025-02-10 10:05:00', 'completed',   98500.00, 3500.00,  95000.00),
-  (4,  1, 'ORD-2025-0004', 1, 9,  '2025-02-22 17:10:00', 'completed',   36000.00, 0.00,     36000.00),
-  (5,  1, 'ORD-2025-0005', 4, 8,  '2025-03-08 13:25:00', 'completed',  152500.00, 2500.00, 150000.00),
-  (6,  1, 'ORD-2025-0006', 5, 10, '2025-03-19 16:50:00', 'completed',   65500.00, 0.00,     65500.00),
-  (7,  1, 'ORD-2025-0007', 2, 9,  '2025-04-05 12:15:00', 'completed',  110000.00, 5000.00, 105000.00),
-  (8,  1, 'ORD-2025-0008', 3, 7,  '2025-04-18 14:00:00', 'completed',   87000.00, 0.00,     87000.00),
-  (9,  1, 'ORD-2025-0009', 4, 10, '2025-05-03 10:30:00', 'processing',  31000.00, 0.00,     31000.00),
-  (10, 2, 'ORD-2025-0010', 8, 14, '2025-05-01 11:00:00', 'completed',   11000.00, 0.00,     11000.00);
+-- 11. Warehouses, Warehouse Stock & Transfers (Module 5)
+INSERT INTO warehouses (warehouse_id, organization_id, warehouse_name, code, city, is_active) VALUES
+  (1, 1, 'Chennai Central Hub',   'WH-CHN-01', 'Chennai',   TRUE),
+  (2, 1, 'Bangalore Tech Depot',  'WH-BLR-02', 'Bangalore', TRUE),
+  (3, 2, 'Mumbai West Warehouse', 'WH-BOM-01', 'Mumbai',    TRUE);
 
-INSERT INTO order_items (order_item_id, order_id, product_id, quantity, unit_price) VALUES
-  (1,  1, 1, 2, 65000.00),
-  (2,  1, 3, 2,  4500.00),
-  (3,  2, 2, 2, 22000.00),
-  (4,  3, 1, 1, 65000.00),
-  (5,  3, 6, 1, 11000.00),
-  (6,  3, 3, 5,  4500.00),
-  (7,  4, 7, 2, 18000.00),
-  (8,  5, 1, 2, 65000.00),
-  (9,  5, 7, 1, 18000.00),
-  (10, 5, 3, 1,  4500.00),
-  (11, 6, 2, 1, 22000.00),
-  (12, 6, 5, 3, 14500.00),
-  (13, 7, 2, 5, 22000.00),
-  (14, 8, 1, 1, 65000.00),
-  (15, 8, 2, 1, 22000.00),
-  (16, 9, 6, 2, 11000.00),
-  (17, 9, 3, 2,  4500.00),
-  (18, 10,9, 2,  5500.00);
+INSERT INTO warehouse_stock (organization_id, warehouse_id, product_id, quantity_on_hand, reserved_quantity, damaged_quantity) VALUES
+  (1, 1, 1, 15, 0, 0),
+  (1, 2, 1, 10, 0, 0),
+  (1, 1, 2, 25, 0, 0),
+  (1, 2, 2, 15, 0, 0),
+  (1, 1, 3, 80, 0, 0),
+  (1, 2, 3, 40, 2, 0),
+  (1, 1, 4,  8, 0, 1),
+  (1, 1, 5, 30, 0, 0),
+  (1, 1, 6,  5, 2, 0),
+  (1, 1, 7, 500,0, 0),
+  (1, 1, 8, 15, 0, 0),
+  (2, 3, 9, 50, 0, 0);
 
--- 12. Payments
+INSERT INTO stock_transfers (organization_id, from_warehouse_id, to_warehouse_id, product_id, quantity, status, transferred_by, notes) VALUES
+  (1, 1, 2, 1, 5, 'completed', 1, 'Rebalanced laptops to Bangalore depot');
+
+-- 12. Quotations, Orders, Order Items & Status History (Module 4)
+INSERT INTO quotations (quotation_id, organization_id, quotation_number, customer_id, employee_id, status, discount_status, subtotal_amount, discount_amount, total_amount, valid_until, approved_by, notes) VALUES
+  (1, 1, 'QTN-2025-0001', 1, 7, 'sent',     'pending',      130000.00, 15000.00, 115000.00, '2026-12-31', NULL, 'Bulk enterprise quote awaiting discount approval'),
+  (2, 1, 'QTN-2025-0002', 2, 8, 'approved', 'not_required',  44000.00,     0.00,  44000.00, '2026-12-31', 2,    'Approved monitor quote ready to convert');
+
+INSERT INTO quotation_items (quotation_id, product_id, quantity, unit_price) VALUES
+  (1, 1, 2, 65000.00),
+  (2, 2, 2, 22000.00);
+
+INSERT INTO orders (order_id, organization_id, order_number, customer_id, employee_id, order_date, status, fulfillment_status, subtotal_amount, discount_amount, total_amount, commission_rate, commission_amount) VALUES
+  (1,  1, 'ORD-2025-0001', 1, 7,  '2025-01-15 11:20:00', 'completed',  'fulfilled', 139000.00, 0.00,    139000.00, 5.00, 6950.00),
+  (2,  1, 'ORD-2025-0002', 2, 8,  '2025-01-24 15:40:00', 'completed',  'fulfilled',  44000.00, 0.00,     44000.00, 5.00, 2200.00),
+  (3,  1, 'ORD-2025-0003', 3, 7,  '2025-02-10 10:05:00', 'completed',  'fulfilled',  98500.00, 3500.00,  95000.00, 5.00, 4750.00),
+  (4,  1, 'ORD-2025-0004', 1, 9,  '2025-02-22 17:10:00', 'completed',  'fulfilled',  36000.00, 0.00,     36000.00, 5.00, 1800.00),
+  (5,  1, 'ORD-2025-0005', 4, 8,  '2025-03-08 13:25:00', 'completed',  'fulfilled', 152500.00, 2500.00, 150000.00, 5.00, 7500.00),
+  (6,  1, 'ORD-2025-0006', 5, 10, '2025-03-19 16:50:00', 'completed',  'fulfilled',  65500.00, 0.00,     65500.00, 5.00, 3275.00),
+  (7,  1, 'ORD-2025-0007', 2, 9,  '2025-04-05 12:15:00', 'completed',  'fulfilled', 110000.00, 5000.00, 105000.00, 5.00, 5250.00),
+  (8,  1, 'ORD-2025-0008', 3, 7,  '2025-04-18 14:00:00', 'completed',  'fulfilled',  87000.00, 0.00,     87000.00, 5.00, 4350.00),
+  (9,  1, 'ORD-2025-0009', 4, 10, '2025-05-03 10:30:00', 'processing', 'pending',    31000.00, 0.00,     31000.00, 5.00, 1550.00),
+  (10, 2, 'ORD-2025-0010', 8, 14, '2025-05-01 11:00:00', 'completed',  'fulfilled',  11000.00, 0.00,     11000.00, 5.00,  550.00);
+
+INSERT INTO order_items (order_item_id, order_id, product_id, quantity, fulfilled_quantity, backordered_quantity, unit_price) VALUES
+  (1,  1, 1, 2, 2, 0, 65000.00),
+  (2,  1, 3, 2, 2, 0,  4500.00),
+  (3,  2, 2, 2, 2, 0, 22000.00),
+  (4,  3, 1, 1, 1, 0, 65000.00),
+  (5,  3, 6, 1, 1, 0, 11000.00),
+  (6,  3, 3, 5, 5, 0,  4500.00),
+  (7,  4, 7, 2, 2, 0, 18000.00),
+  (8,  5, 1, 2, 2, 0, 65000.00),
+  (9,  5, 7, 1, 1, 0, 18000.00),
+  (10, 5, 3, 1, 1, 0,  4500.00),
+  (11, 6, 2, 1, 1, 0, 22000.00),
+  (12, 6, 5, 3, 3, 0, 14500.00),
+  (13, 7, 2, 5, 5, 0, 22000.00),
+  (14, 8, 1, 1, 1, 0, 65000.00),
+  (15, 8, 2, 1, 1, 0, 22000.00),
+  (16, 9, 6, 2, 0, 0, 11000.00),
+  (17, 9, 3, 2, 0, 0,  4500.00),
+  (18, 10,9, 2, 2, 0,  5500.00);
+
+INSERT INTO order_status_history (organization_id, order_id, old_status, new_status, changed_by, notes) VALUES
+  (1, 1, NULL, 'pending', 2, 'Order created'),
+  (1, 1, 'pending', 'completed', 2, 'Order paid and fulfilled'),
+  (1, 9, NULL, 'pending', 3, 'Order created'),
+  (1, 9, 'pending', 'processing', 2, 'Queued for warehouse dispatch');
+
+-- 13. Tax Rates, Invoices, Payments, Refunds & Expenses (Module 6)
+INSERT INTO tax_rates (tax_rate_id, organization_id, tax_name, rate_percent, is_default, is_active) VALUES
+  (1, 1, 'GST 18%', 18.00, TRUE,  TRUE),
+  (2, 1, 'GST 5%',   5.00, FALSE, TRUE),
+  (3, 2, 'GST 18%', 18.00, TRUE,  TRUE);
+
+INSERT INTO invoices (invoice_id, organization_id, invoice_number, order_id, customer_id, tax_rate_id, subtotal_amount, discount_amount, tax_amount, total_amount, paid_amount, status, issued_at, due_date) VALUES
+  (1, 1, 'INV-2025-0001', 1, 1, 1, 139000.00, 0.00, 25020.00, 164020.00, 139000.00, 'partially_paid', '2025-01-15', '2025-02-14'),
+  (2, 1, 'INV-2025-0002', 2, 2, 1,  44000.00, 0.00,  7920.00,  51920.00,  44000.00, 'partially_paid', '2025-01-24', '2025-02-23'),
+  (3, 1, 'INV-2025-0008', 8, 3, 1,  87000.00, 0.00, 15660.00, 102660.00,      0.00, 'overdue',        '2025-04-18', '2025-05-18'),
+  (4, 1, 'INV-2025-0009', 9, 4, 1,  31000.00, 0.00,  5580.00,  36580.00,      0.00, 'unpaid',         '2025-05-03', '2026-12-31');
+
+-- 14. Payments & Refunds
 INSERT INTO payments (payment_id, organization_id, order_id, payment_reference, amount, payment_method, status, paid_at) VALUES
   (1,  1, 1,  'PAY-2025-0001',  139000.00, 'bank_transfer', 'success', '2025-01-15 11:25:00'),
   (2,  1, 2,  'PAY-2025-0002',   44000.00, 'upi',           'success', '2025-01-24 15:45:00'),
@@ -192,6 +252,20 @@ INSERT INTO payments (payment_id, organization_id, order_id, payment_reference, 
   (8,  1, 7,  'PAY-2025-0007',  105000.00, 'bank_transfer', 'success', '2025-04-05 12:20:00'),
   (9,  1, 8,  'PAY-2025-0008',   87000.00, 'upi',           'pending', NULL),
   (10, 2, 10, 'PAY-2025-0010',   11000.00, 'upi',           'success', '2025-05-01 11:05:00');
+
+INSERT INTO refunds (refund_id, organization_id, payment_id, order_id, refund_reference, amount, reason, status, processed_by, refunded_at) VALUES
+  (1, 1, 7, 6, 'REF-2025-0001', 2500.00, 'Goodwill credit for minor packaging damage', 'completed', 1, '2025-03-22 14:00:00');
+
+INSERT INTO expense_categories (expense_category_id, organization_id, category_name, description) VALUES
+  (1, 1, 'Cloud Infrastructure', 'Hosting, databases, and monitoring tools'),
+  (2, 1, 'Logistics & Shipping', 'Warehouse freight and last-mile delivery'),
+  (3, 1, 'Marketing & Events',   'Digital ads and customer outreach');
+
+INSERT INTO expenses (organization_id, expense_category_id, title, amount, expense_date, recorded_by, notes) VALUES
+  (1, 1, 'AWS & MySQL Hosting Jan',    18000.00, '2025-01-31', 1, 'Monthly cloud infra'),
+  (1, 2, 'Chennai-BLR Freight Feb',    12000.00, '2025-02-20', 2, 'Inter-warehouse transfer'),
+  (1, 3, 'Q1 Digital Ad Campaign',     25000.00, '2025-03-15', 2, 'Lead generation ads'),
+  (1, 2, 'Courier Dispatch Apr',       14500.00, '2025-04-22', 2, 'Customer deliveries');
 
 -- 13. Employee Targets
 INSERT INTO employee_targets (organization_id, employee_id, target_month, target_amount) VALUES

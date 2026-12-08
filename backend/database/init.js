@@ -8,12 +8,18 @@ const mysql = require('mysql2/promise');
  * Uses multipleStatements only inside this setup script.
  */
 async function initDatabase() {
+  const sslConfig =
+    process.env.DB_SSL === 'true'
+      ? { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED === 'true' }
+      : undefined;
+
   const connection = await mysql.createConnection({
     host: process.env.DB_HOST || 'localhost',
     port: Number(process.env.DB_PORT) || 3306,
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
-    multipleStatements: true
+    multipleStatements: true,
+    ...(sslConfig ? { ssl: sslConfig } : { allowPublicKeyRetrieval: true })
   });
 
   try {
@@ -31,7 +37,7 @@ async function initDatabase() {
     const demoHash = await bcrypt.hash('Password@123', rounds);
     await connection.query('UPDATE sales_analytics.users SET password_hash = ?', [demoHash]);
 
-    console.log('Database initialized and seeded successfully (20 tables).');
+    console.log('Database initialized and seeded successfully (31 tables).');
   } finally {
     await connection.end();
   }

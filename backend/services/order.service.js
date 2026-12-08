@@ -1,6 +1,7 @@
 const { pool } = require('../config/db');
 const AppError = require('../utils/AppError');
 const withDeadlockRetry = require('../utils/withDeadlockRetry');
+const salesRepo = require('../repositories/sales.repository');
 const { logAudit } = require('./audit.service');
 
 async function getOrders(organizationId, { page = 1, limit = 20, offset = 0, status, customerId, employeeId }) {
@@ -36,9 +37,12 @@ async function getOrders(organizationId, { page = 1, limit = 20, offset = 0, sta
       o.order_number AS orderNumber,
       o.order_date AS orderDate,
       o.status,
+      o.fulfillment_status AS fulfillmentStatus,
       o.subtotal_amount AS subtotalAmount,
       o.discount_amount AS discountAmount,
       o.total_amount AS totalAmount,
+      o.commission_rate AS commissionRate,
+      o.commission_amount AS commissionAmount,
       c.customer_id AS customerId,
       c.customer_name AS customerName,
       e.employee_id AS employeeId,
@@ -69,9 +73,12 @@ async function getOrderById(organizationId, orderId) {
       o.idempotency_key AS idempotencyKey,
       o.order_date AS orderDate,
       o.status,
+      o.fulfillment_status AS fulfillmentStatus,
       o.subtotal_amount AS subtotalAmount,
       o.discount_amount AS discountAmount,
       o.total_amount AS totalAmount,
+      o.commission_rate AS commissionRate,
+      o.commission_amount AS commissionAmount,
       c.customer_id AS customerId,
       c.customer_name AS customerName,
       c.email AS customerEmail,
@@ -99,6 +106,8 @@ async function getOrderById(organizationId, orderId) {
       p.sku,
       cat.category_name AS category,
       oi.quantity,
+      oi.fulfilled_quantity AS fulfilledQuantity,
+      oi.backordered_quantity AS backorderedQuantity,
       oi.unit_price AS unitPrice,
       (oi.quantity * oi.unit_price) AS lineTotal
     FROM order_items oi
@@ -289,6 +298,18 @@ async function createOrder(
         }
       }
 
+      await salesRepo.insertOrderStatusHistory(
+        {
+          organizationId,
+          orderId,
+          oldStatus: null,
+          newStatus: status,
+          changedBy: actorUserId,
+          notes: `Order ${orderNumber} created`
+        },
+        connection
+      );
+
       await logAudit(
         {
           organizationId,
@@ -327,6 +348,15 @@ async function updateOrderStatus(organizationId, orderId, status, actorUserId = 
     'UPDATE orders SET status = ? WHERE order_id = ? AND organization_id = ?',
     [status, Number(orderId), Number(organizationId)]
   );
+
+  await salesRepo.insertOrderStatusHistory({
+    organizationId,
+    orderId,
+    oldStatus: order.status,
+    newStatus: status,
+    changedBy: actorUserId,
+    notes: `Status changed from ${order.status} to ${status}`
+  });
 
   await logAudit({
     organizationId,
@@ -399,8 +429,20 @@ async function cancelOrder(organizationId, orderId, actorUserId = null, ipAddres
       }
 
       await connection.execute(
-        "UPDATE orders SET status = 'cancelled' WHERE order_id = ? AND organization_id = ?",
+        "UPDATE orders SET status = 'cancelled', fulfillment_status = 'cancelled' WHERE order_id = ? AND organization_id = ?",
         [Number(orderId), Number(organizationId)]
+      );
+
+      await salesRepo.insertOrderStatusHistory(
+        {
+          organizationId,
+          orderId,
+          oldStatus: order.status,
+          newStatus: 'cancelled',
+          changedBy: actorUserId,
+          notes: `Order ${order.order_number} cancelled and stock restored`
+        },
+        connection
       );
 
       await logAudit(
@@ -481,12 +523,113 @@ async function getOrderSummary(organizationId) {
   return summary;
 }
 
+async function fulfillOrderItems(organizationId, orderId, { items }, actorUserId = null, ipAddress = null) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const [orders] = await connection.execute(
+      'SELECT order_id, order_number, status, fulfillment_status FROM orders WHERE order_id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE',
+      [Number(orderId), Number(organizationId)]
+    );
+    if (orders.length === 0) {
+      throw new AppError(404, `Order with id ${orderId} not found.`);
+    }
+    const order = orders[0];
+    if (order.status === 'cancelled') {
+      throw new AppError(409, 'Cannot fulfill a cancelled order.');
+    }
+
+    const [orderItems] = await connection.execute(
+      'SELECT order_item_id, product_id, quantity, fulfilled_quantity, backordered_quantity FROM order_items WHERE order_id = ? FOR UPDATE',
+      [Number(orderId)]
+    );
+    const itemMap = new Map(orderItems.map((oi) => [oi.product_id, oi]));
+
+    for (const reqItem of items) {
+      const oi = itemMap.get(Number(reqItem.productId));
+      if (!oi) {
+        throw new AppError(404, `Product ${reqItem.productId} is not part of order ${orderId}.`);
+      }
+      const fulfillQty = Number(reqItem.fulfilledQuantity);
+      const backorderQty = Number(reqItem.backorderedQuantity || 0);
+      if (fulfillQty + backorderQty > oi.quantity) {
+        throw new AppError(
+          400,
+          `Fulfilled (${fulfillQty}) + backordered (${backorderQty}) exceeds ordered quantity (${oi.quantity}) for product ${reqItem.productId}.`
+        );
+      }
+
+      await connection.execute(
+        'UPDATE order_items SET fulfilled_quantity = ?, backordered_quantity = ? WHERE order_item_id = ?',
+        [fulfillQty, backorderQty, oi.order_item_id]
+      );
+      oi.fulfilled_quantity = fulfillQty;
+      oi.backordered_quantity = backorderQty;
+    }
+
+    const allFulfilled = orderItems.every((i) => i.fulfilled_quantity === i.quantity);
+    const anyBackordered = orderItems.some((i) => i.backordered_quantity > 0);
+    const anyFulfilled = orderItems.some((i) => i.fulfilled_quantity > 0);
+
+    let newFulfillmentStatus = 'pending';
+    if (allFulfilled) newFulfillmentStatus = 'fulfilled';
+    else if (anyFulfilled) newFulfillmentStatus = 'partially_fulfilled';
+    else if (anyBackordered) newFulfillmentStatus = 'backordered';
+
+    await connection.execute(
+      'UPDATE orders SET fulfillment_status = ? WHERE order_id = ? AND organization_id = ?',
+      [newFulfillmentStatus, Number(orderId), Number(organizationId)]
+    );
+
+    await salesRepo.insertOrderStatusHistory(
+      {
+        organizationId,
+        orderId,
+        oldStatus: order.fulfillment_status,
+        newStatus: newFulfillmentStatus,
+        changedBy: actorUserId,
+        notes: `Fulfillment updated to ${newFulfillmentStatus}`
+      },
+      connection
+    );
+
+    await logAudit(
+      {
+        organizationId,
+        userId: actorUserId,
+        action: 'ORDER_FULFILLMENT',
+        entityType: 'order',
+        entityId: orderId,
+        details: { fulfillmentStatus: newFulfillmentStatus, items },
+        ipAddress
+      },
+      connection
+    );
+
+    await connection.commit();
+    return getOrderById(organizationId, orderId);
+  } catch (err) {
+    await connection.rollback();
+    throw err;
+  } finally {
+    connection.release();
+  }
+}
+
+async function getOrderHistory(organizationId, orderId) {
+  await getOrderById(organizationId, orderId);
+  return salesRepo.getOrderStatusHistory(organizationId, orderId);
+}
+
 module.exports = {
   getOrders,
   getOrderById,
   createOrder,
   updateOrderStatus,
   cancelOrder,
+  fulfillOrderItems,
+  getOrderHistory,
   getMonthlyRevenue,
   getOrderSummary
 };
