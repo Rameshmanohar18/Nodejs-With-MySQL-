@@ -37,7 +37,7 @@ async function initDatabase() {
     const demoHash = await bcrypt.hash('Password@123', rounds);
     await connection.query('UPDATE sales_analytics.users SET password_hash = ?', [demoHash]);
 
-    console.log('Database initialized and seeded successfully (31 tables).');
+    console.log('Database initialized and seeded successfully (38 tables).');
   } finally {
     await connection.end();
   }

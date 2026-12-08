@@ -427,6 +427,77 @@ const refundValidation = [
   handleValidationErrors
 ];
 
+const supplierValidation = (isUpdate = false) => [
+  body('supplierName')
+    [isUpdate ? 'optional' : 'exists']()
+    .trim()
+    .notEmpty()
+    .withMessage('supplierName is required'),
+  body('email')
+    [isUpdate ? 'optional' : 'exists']()
+    .trim()
+    .isEmail()
+    .withMessage('email must be valid'),
+  body('city')
+    [isUpdate ? 'optional' : 'exists']()
+    .trim()
+    .notEmpty()
+    .withMessage('city is required'),
+  body('contactName').optional({ values: 'null' }).trim().isString(),
+  body('phone').optional({ values: 'null' }).trim().isString(),
+  body('status').optional().isIn(['active', 'inactive']),
+  handleValidationErrors
+];
+
+const purchaseOrderValidation = [
+  body('supplierId').isInt({ min: 1 }).withMessage('supplierId must be a positive integer'),
+  body('warehouseId').isInt({ min: 1 }).withMessage('warehouseId must be a positive integer'),
+  body('expectedDeliveryDate')
+    .optional({ values: 'null' })
+    .matches(/^\d{4}-\d{2}-\d{2}$/)
+    .withMessage('expectedDeliveryDate must be YYYY-MM-DD'),
+  body('items').isArray({ min: 1 }).withMessage('items must be a non-empty array'),
+  body('items.*.productId').isInt({ min: 1 }).withMessage('productId must be a positive integer'),
+  body('items.*.orderedQuantity').isInt({ min: 1 }).withMessage('orderedQuantity must be >= 1'),
+  body('items.*.unitCost').isFloat({ min: 0 }).withMessage('unitCost must be >= 0'),
+  handleValidationErrors
+];
+
+const goodsReceiptValidation = [
+  body('items').isArray({ min: 1 }).withMessage('items must be a non-empty array'),
+  body('items.*.poItemId').isInt({ min: 1 }).withMessage('poItemId must be a positive integer'),
+  body('items.*.quantityReceived').isInt({ min: 1 }).withMessage('quantityReceived must be >= 1'),
+  body('notes').optional({ values: 'null' }).isString(),
+  handleValidationErrors
+];
+
+const supplierPaymentValidation = [
+  body('paymentAmount').isFloat({ gt: 0 }).withMessage('paymentAmount must be greater than 0'),
+  body('supplierInvoiceNumber').optional({ values: 'null' }).trim().notEmpty(),
+  handleValidationErrors
+];
+
+const approvalWorkflowValidation = [
+  body('workflowName').trim().notEmpty().withMessage('workflowName is required'),
+  body('entityType')
+    .isIn(['discount', 'purchase_order', 'leave_request', 'refund', 'stock_adjustment', 'department_transfer'])
+    .withMessage('invalid entityType'),
+  body('minAmount').optional().isFloat({ min: 0 }),
+  body('requiredLevels').optional().isInt({ min: 1, max: 5 }),
+  body('slaHours').optional().isInt({ min: 1 }),
+  handleValidationErrors
+];
+
+const approvalRequestValidation = [
+  body('entityType')
+    .isIn(['discount', 'purchase_order', 'leave_request', 'refund', 'stock_adjustment', 'department_transfer'])
+    .withMessage('invalid entityType'),
+  body('entityId').isInt({ min: 1 }).withMessage('entityId must be a positive integer'),
+  body('amount').optional().isFloat({ min: 0 }),
+  body('reason').optional({ values: 'null' }).isString(),
+  handleValidationErrors
+];
+
 module.exports = {
   handleValidationErrors,
   validateIdParam,
@@ -458,6 +529,12 @@ module.exports = {
   expenseCategoryValidation,
   expenseValidation,
   refundValidation,
+  supplierValidation,
+  purchaseOrderValidation,
+  goodsReceiptValidation,
+  supplierPaymentValidation,
+  approvalWorkflowValidation,
+  approvalRequestValidation,
   paymentValidation,
   targetValidation
 };

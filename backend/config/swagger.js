@@ -42,6 +42,8 @@ const swaggerSpec = {
     { name: 'SalesPipeline' },
     { name: 'Warehouses' },
     { name: 'Finance' },
+    { name: 'Procurement' },
+    { name: 'Approvals' },
     { name: 'Payments' },
     { name: 'Targets' },
     { name: 'Analytics' },
@@ -218,6 +220,46 @@ const swaggerSpec = {
     },
     '/api/finance/reports/pnl': {
       get: { tags: ['Finance'], summary: 'Monthly Profit & Loss (gross revenue, discounts, refunds, expenses, net profit)', responses: { 200: { description: 'P&L report' } } }
+    },
+    '/api/procurement/suppliers': {
+      get: { tags: ['Procurement'], summary: 'List suppliers', responses: { 200: { description: 'Suppliers' } } },
+      post: { tags: ['Procurement'], summary: 'Create supplier profile', responses: { 201: { description: 'Created' } } }
+    },
+    '/api/procurement/purchase-orders': {
+      get: { tags: ['Procurement'], summary: 'List purchase orders', responses: { 200: { description: 'Purchase orders' } } },
+      post: { tags: ['Procurement'], summary: 'Create purchase order', responses: { 201: { description: 'Created' } } }
+    },
+    '/api/procurement/purchase-orders/{id}/receive': {
+      post: { tags: ['Procurement'], summary: 'Receive full or partial goods against approved PO', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Goods received' }, 409: { description: 'Over-receipt or unapproved PO' } } }
+    },
+    '/api/procurement/purchase-orders/{id}/payment': {
+      patch: { tags: ['Procurement'], summary: 'Record supplier invoice & payment', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Payment recorded' } } }
+    },
+    '/api/procurement/analytics/supplier-performance': {
+      get: { tags: ['Procurement'], summary: 'Supplier purchase totals & fulfillment rate', responses: { 200: { description: 'Supplier performance' } } }
+    },
+    '/api/procurement/analytics/top-purchased-products': {
+      get: { tags: ['Procurement'], summary: 'Frequently purchased products report', responses: { 200: { description: 'Top purchased products' } } }
+    },
+    '/api/approvals/workflows': {
+      get: { tags: ['Approvals'], summary: 'List approval workflows', responses: { 200: { description: 'Workflows' } } },
+      post: { tags: ['Approvals'], summary: 'Create multi-level approval workflow', responses: { 201: { description: 'Created' } } }
+    },
+    '/api/approvals/requests': {
+      get: { tags: ['Approvals'], summary: 'List approval requests', responses: { 200: { description: 'Requests' } } },
+      post: { tags: ['Approvals'], summary: 'Submit approval request', responses: { 201: { description: 'Submitted' } } }
+    },
+    '/api/approvals/requests/{id}/act': {
+      post: { tags: ['Approvals'], summary: 'Approve or reject at current workflow level', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Action recorded' } } }
+    },
+    '/api/approvals/requests/{id}/delegate': {
+      post: { tags: ['Approvals'], summary: 'Delegate pending approval to another user', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: { description: 'Delegated' } } }
+    },
+    '/api/approvals/escalate-overdue': {
+      post: { tags: ['Approvals'], summary: 'Escalate overdue pending approvals past SLA', responses: { 200: { description: 'Escalated' } } }
+    },
+    '/api/approvals/dashboard': {
+      get: { tags: ['Approvals'], summary: 'Pending & overdue approval dashboard', responses: { 200: { description: 'Dashboard' } } }
     },
     '/api/health': {
       get: {

@@ -1,10 +1,17 @@
 -- ============================================================================
--- Seed Data for V2 Multi-Tenant Schema (31 Tables — Modules 1-6)
+-- Seed Data for V2 Multi-Tenant Schema (38 Tables — Modules 1-8)
 -- ============================================================================
 
 USE sales_analytics;
 
 SET FOREIGN_KEY_CHECKS = 0;
+TRUNCATE TABLE approval_actions;
+TRUNCATE TABLE approval_requests;
+TRUNCATE TABLE approval_workflows;
+TRUNCATE TABLE goods_receipts;
+TRUNCATE TABLE purchase_order_items;
+TRUNCATE TABLE purchase_orders;
+TRUNCATE TABLE suppliers;
 TRUNCATE TABLE refunds;
 TRUNCATE TABLE expenses;
 TRUNCATE TABLE expense_categories;
@@ -279,6 +286,41 @@ INSERT INTO employee_targets (organization_id, employee_id, target_month, target
   (1, 7,  '2025-04', 100000.00),
   (1, 10, '2025-05',  50000.00);
 
--- 14. Audit Logs
+-- 15. Suppliers, Purchase Orders & Goods Receipts (Module 7)
+INSERT INTO suppliers (supplier_id, organization_id, supplier_name, contact_name, email, phone, city, status) VALUES
+  (1, 1, 'Bharat Silicon Distributors', 'Karthik Rao',  'supply@bharatsilicon.in', '9840055001', 'Chennai',   'active'),
+  (2, 1, 'Deccan Ergonomics Ltd',       'Anjali Menon', 'orders@deccanergo.in',    '9840055002', 'Bangalore', 'active'),
+  (3, 2, 'Western POS Hardware',        'Suresh Nair',  'sales@westernpos.in',     '9820055003', 'Mumbai',    'active');
+
+INSERT INTO purchase_orders (purchase_order_id, organization_id, po_number, supplier_id, warehouse_id, created_by, status, approval_status, total_amount, expected_delivery_date, supplier_invoice_number, payment_status, paid_amount, notes) VALUES
+  (1, 1, 'PO-2025-0001', 1, 1, 1, 'received',           'approved', 260000.00, '2025-02-05', 'SUP-INV-101', 'paid',   260000.00, 'Q1 laptop replenishment'),
+  (2, 1, 'PO-2025-0002', 2, 1, 2, 'partially_received', 'approved',  80000.00, '2025-05-15', 'SUP-INV-204', 'unpaid',      0.00, 'Standing desk & chair restock'),
+  (3, 1, 'PO-2025-0003', 1, 2, 2, 'pending_approval',   'pending',  180000.00, '2025-06-01', NULL,          'unpaid',      0.00, 'Awaiting multi-level approval');
+
+INSERT INTO purchase_order_items (po_item_id, purchase_order_id, product_id, ordered_quantity, received_quantity, unit_cost) VALUES
+  (1, 1, 1, 5, 5, 52000.00),
+  (2, 2, 6, 10, 4, 8000.00),
+  (3, 3, 2, 10, 0, 18000.00);
+
+INSERT INTO goods_receipts (organization_id, purchase_order_id, po_item_id, product_id, warehouse_id, quantity_received, received_by, notes) VALUES
+  (1, 1, 1, 1, 1, 5, 1, 'Full laptop shipment verified'),
+  (1, 2, 2, 6, 1, 4, 2, 'First partial batch of 4 standing desks');
+
+-- 16. Approval Workflows, Requests & Actions (Module 8)
+INSERT INTO approval_workflows (workflow_id, organization_id, workflow_name, entity_type, min_amount, required_levels, sla_hours, is_active) VALUES
+  (1, 1, 'Standard Discount Approval',   'discount',            5000.00,  1, 24, TRUE),
+  (2, 1, 'High-Value PO 2-Level Approval','purchase_order',   100000.00, 2, 48, TRUE),
+  (3, 1, 'Manager Leave Approval',       'leave_request',          0.00,  1, 24, TRUE),
+  (4, 1, 'Refund Approval Policy',       'refund',              2000.00,  2, 12, TRUE);
+
+INSERT INTO approval_requests (request_id, organization_id, workflow_id, entity_type, entity_id, requested_by, current_level, required_levels, amount, status, delegated_to, due_at, reason) VALUES
+  (1, 1, 1, 'discount',       1, 2, 1, 1,  15000.00, 'pending', NULL, '2026-12-31 23:59:59', 'Enterprise bulk discount on QTN-2025-0001'),
+  (2, 1, 2, 'purchase_order', 3, 2, 1, 2, 180000.00, 'pending', NULL, '2025-05-01 12:00:00', 'Overdue SLA demo request for PO-2025-0003');
+
+INSERT INTO approval_actions (organization_id, request_id, level_number, actor_user_id, action, comment) VALUES
+  (1, 1, 1, 2, 'SUBMITTED', 'Submitted quotation discount for approval'),
+  (1, 2, 1, 2, 'SUBMITTED', 'Submitted high-value PO for 2-level review');
+
+-- 17. Audit Logs
 INSERT INTO audit_logs (organization_id, user_id, action, entity_type, entity_id, details, ip_address) VALUES
   (1, 1, 'SEED_INIT', 'system', '0', JSON_OBJECT('note', 'V2 Multi-tenant, HR & CRM seed completed'), '127.0.0.1');

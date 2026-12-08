@@ -1,12 +1,19 @@
 -- ============================================================================
--- Sales & Employee Analytics API — V2 Multi-Tenant Schema (Modules 1-6)
--- Covers 31 Relational Tables + 2 Analytical Views
+-- Sales & Employee Analytics API — V2 Multi-Tenant Schema (Modules 1-8)
+-- Covers 38 Relational Tables + 2 Analytical Views
 -- ============================================================================
 CREATE DATABASE IF NOT EXISTS sales_analytics CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE sales_analytics;
 SET FOREIGN_KEY_CHECKS = 0;
 DROP VIEW IF EXISTS monthly_sales_report;
 DROP VIEW IF EXISTS employee_performance_summary;
+DROP TABLE IF EXISTS approval_actions;
+DROP TABLE IF EXISTS approval_requests;
+DROP TABLE IF EXISTS approval_workflows;
+DROP TABLE IF EXISTS goods_receipts;
+DROP TABLE IF EXISTS purchase_order_items;
+DROP TABLE IF EXISTS purchase_orders;
+DROP TABLE IF EXISTS suppliers;
 DROP TABLE IF EXISTS refunds;
 DROP TABLE IF EXISTS expenses;
 DROP TABLE IF EXISTS expense_categories;
@@ -676,7 +683,139 @@ CREATE TABLE employee_targets (
   CONSTRAINT fk_targets_org FOREIGN KEY (organization_id) REFERENCES organizations(organization_id) ON UPDATE CASCADE ON DELETE RESTRICT,
   CONSTRAINT fk_targets_employee FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON UPDATE CASCADE ON DELETE CASCADE
 ) ENGINE = InnoDB;
--- 31. audit_logs (Tenant-scoped)
+-- 31. suppliers (Module 7 Procurement)
+CREATE TABLE suppliers (
+  supplier_id INT AUTO_INCREMENT PRIMARY KEY,
+  organization_id INT NOT NULL,
+  supplier_name VARCHAR(150) NOT NULL,
+  contact_name VARCHAR(120) NULL,
+  email VARCHAR(150) NOT NULL,
+  phone VARCHAR(30) NULL,
+  city VARCHAR(100) NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'active',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT uq_org_supplier_email UNIQUE (organization_id, email),
+  CONSTRAINT chk_supplier_status CHECK (status IN ('active', 'inactive')),
+  CONSTRAINT fk_sup_org FOREIGN KEY (organization_id) REFERENCES organizations(organization_id) ON UPDATE CASCADE ON DELETE RESTRICT
+) ENGINE = InnoDB;
+-- 32. purchase_orders (Module 7 Procurement)
+CREATE TABLE purchase_orders (
+  purchase_order_id INT AUTO_INCREMENT PRIMARY KEY,
+  organization_id INT NOT NULL,
+  po_number VARCHAR(40) NOT NULL,
+  supplier_id INT NOT NULL,
+  warehouse_id INT NOT NULL,
+  created_by INT NULL,
+  status VARCHAR(30) NOT NULL DEFAULT 'pending_approval',
+  approval_status VARCHAR(20) NOT NULL DEFAULT 'pending',
+  total_amount DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+  expected_delivery_date DATE NULL,
+  supplier_invoice_number VARCHAR(80) NULL,
+  payment_status VARCHAR(20) NOT NULL DEFAULT 'unpaid',
+  paid_amount DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+  notes VARCHAR(255) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT uq_org_po_number UNIQUE (organization_id, po_number),
+  CONSTRAINT chk_po_status CHECK (status IN ('draft', 'pending_approval', 'approved', 'partially_received', 'received', 'cancelled')),
+  CONSTRAINT chk_po_approval CHECK (approval_status IN ('not_required', 'pending', 'approved', 'rejected')),
+  CONSTRAINT chk_po_payment CHECK (payment_status IN ('unpaid', 'partially_paid', 'paid')),
+  CONSTRAINT chk_po_amounts CHECK (total_amount >= 0 AND paid_amount >= 0),
+  CONSTRAINT fk_po_org FOREIGN KEY (organization_id) REFERENCES organizations(organization_id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_po_supplier FOREIGN KEY (supplier_id) REFERENCES suppliers(supplier_id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_po_warehouse FOREIGN KEY (warehouse_id) REFERENCES warehouses(warehouse_id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_po_user FOREIGN KEY (created_by) REFERENCES users(user_id) ON UPDATE CASCADE ON DELETE SET NULL
+) ENGINE = InnoDB;
+-- 33. purchase_order_items (Module 7 Procurement)
+CREATE TABLE purchase_order_items (
+  po_item_id INT AUTO_INCREMENT PRIMARY KEY,
+  purchase_order_id INT NOT NULL,
+  product_id INT NOT NULL,
+  ordered_quantity INT NOT NULL,
+  received_quantity INT NOT NULL DEFAULT 0,
+  unit_cost DECIMAL(10, 2) NOT NULL,
+  CONSTRAINT chk_poi_qty CHECK (ordered_quantity > 0 AND received_quantity >= 0),
+  CONSTRAINT chk_poi_cost CHECK (unit_cost >= 0),
+  CONSTRAINT fk_poi_po FOREIGN KEY (purchase_order_id) REFERENCES purchase_orders(purchase_order_id) ON UPDATE CASCADE ON DELETE CASCADE,
+  CONSTRAINT fk_poi_prod FOREIGN KEY (product_id) REFERENCES products(product_id) ON UPDATE CASCADE ON DELETE RESTRICT
+) ENGINE = InnoDB;
+-- 34. goods_receipts (Module 7 Procurement)
+CREATE TABLE goods_receipts (
+  receipt_id INT AUTO_INCREMENT PRIMARY KEY,
+  organization_id INT NOT NULL,
+  purchase_order_id INT NOT NULL,
+  po_item_id INT NOT NULL,
+  product_id INT NOT NULL,
+  warehouse_id INT NOT NULL,
+  quantity_received INT NOT NULL,
+  received_by INT NULL,
+  notes VARCHAR(255) NULL,
+  received_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT chk_gr_qty CHECK (quantity_received > 0),
+  CONSTRAINT fk_gr_org FOREIGN KEY (organization_id) REFERENCES organizations(organization_id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_gr_po FOREIGN KEY (purchase_order_id) REFERENCES purchase_orders(purchase_order_id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_gr_poi FOREIGN KEY (po_item_id) REFERENCES purchase_order_items(po_item_id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_gr_prod FOREIGN KEY (product_id) REFERENCES products(product_id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_gr_wh FOREIGN KEY (warehouse_id) REFERENCES warehouses(warehouse_id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_gr_user FOREIGN KEY (received_by) REFERENCES users(user_id) ON UPDATE CASCADE ON DELETE SET NULL
+) ENGINE = InnoDB;
+-- 35. approval_workflows (Module 8 Approvals)
+CREATE TABLE approval_workflows (
+  workflow_id INT AUTO_INCREMENT PRIMARY KEY,
+  organization_id INT NOT NULL,
+  workflow_name VARCHAR(120) NOT NULL,
+  entity_type VARCHAR(40) NOT NULL,
+  min_amount DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+  required_levels INT NOT NULL DEFAULT 1,
+  sla_hours INT NOT NULL DEFAULT 24,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT chk_wf_entity CHECK (entity_type IN ('discount', 'purchase_order', 'leave_request', 'refund', 'stock_adjustment', 'department_transfer')),
+  CONSTRAINT chk_wf_levels CHECK (required_levels >= 1 AND required_levels <= 5),
+  CONSTRAINT chk_wf_sla CHECK (sla_hours >= 1),
+  CONSTRAINT fk_wf_org FOREIGN KEY (organization_id) REFERENCES organizations(organization_id) ON UPDATE CASCADE ON DELETE RESTRICT
+) ENGINE = InnoDB;
+-- 36. approval_requests (Module 8 Approvals)
+CREATE TABLE approval_requests (
+  request_id INT AUTO_INCREMENT PRIMARY KEY,
+  organization_id INT NOT NULL,
+  workflow_id INT NOT NULL,
+  entity_type VARCHAR(40) NOT NULL,
+  entity_id INT NOT NULL,
+  requested_by INT NOT NULL,
+  current_level INT NOT NULL DEFAULT 1,
+  required_levels INT NOT NULL DEFAULT 1,
+  amount DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+  status VARCHAR(20) NOT NULL DEFAULT 'pending',
+  delegated_to INT NULL,
+  due_at DATETIME NOT NULL,
+  reason VARCHAR(255) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT chk_ar_status CHECK (status IN ('pending', 'approved', 'rejected', 'escalated', 'cancelled')),
+  CONSTRAINT chk_ar_levels CHECK (current_level >= 1 AND required_levels >= 1),
+  CONSTRAINT fk_ar_org FOREIGN KEY (organization_id) REFERENCES organizations(organization_id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_ar_wf FOREIGN KEY (workflow_id) REFERENCES approval_workflows(workflow_id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_ar_req_by FOREIGN KEY (requested_by) REFERENCES users(user_id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_ar_del_to FOREIGN KEY (delegated_to) REFERENCES users(user_id) ON UPDATE CASCADE ON DELETE SET NULL
+) ENGINE = InnoDB;
+-- 37. approval_actions (Module 8 Approvals)
+CREATE TABLE approval_actions (
+  action_id INT AUTO_INCREMENT PRIMARY KEY,
+  organization_id INT NOT NULL,
+  request_id INT NOT NULL,
+  level_number INT NOT NULL,
+  actor_user_id INT NULL,
+  action VARCHAR(20) NOT NULL,
+  comment VARCHAR(255) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT chk_aa_action CHECK (action IN ('SUBMITTED', 'APPROVED', 'REJECTED', 'DELEGATED', 'ESCALATED')),
+  CONSTRAINT fk_aa_org FOREIGN KEY (organization_id) REFERENCES organizations(organization_id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_aa_req FOREIGN KEY (request_id) REFERENCES approval_requests(request_id) ON UPDATE CASCADE ON DELETE CASCADE,
+  CONSTRAINT fk_aa_actor FOREIGN KEY (actor_user_id) REFERENCES users(user_id) ON UPDATE CASCADE ON DELETE SET NULL
+) ENGINE = InnoDB;
+-- 38. audit_logs (Tenant-scoped)
 CREATE TABLE audit_logs (
   audit_id BIGINT AUTO_INCREMENT PRIMARY KEY,
   organization_id INT NULL,
@@ -727,6 +866,12 @@ CREATE INDEX idx_exp_org_date ON expenses(
   expense_date,
   expense_category_id
 );
+CREATE INDEX idx_sup_org_status ON suppliers(organization_id, status);
+CREATE INDEX idx_po_org_sup_status ON purchase_orders(organization_id, supplier_id, status);
+CREATE INDEX idx_gr_org_po ON goods_receipts(organization_id, purchase_order_id);
+CREATE INDEX idx_wf_org_entity ON approval_workflows(organization_id, entity_type, is_active);
+CREATE INDEX idx_ar_org_status_due ON approval_requests(organization_id, status, due_at);
+CREATE INDEX idx_aa_req_level ON approval_actions(request_id, level_number);
 CREATE INDEX idx_audit_org_entity ON audit_logs(organization_id, entity_type, created_at);
 -- ============================================================================
 -- ANALYTICAL VIEWS (TENANT-AWARE)

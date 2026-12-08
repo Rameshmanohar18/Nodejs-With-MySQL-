@@ -564,4 +564,122 @@ describe('Sales & Employee Analytics API — V2 Modules 1-3 + Core', () => {
     expect(res.body.message).toMatch(/remaining refundable balance \(500\)/i);
     expect(rolledBack).toBe(true);
   });
+
+  test('GET /api-docs.json includes Modules 7-8 (Procurement & Approvals)', async () => {
+    const res = await request(app).get('/api-docs.json');
+    expect(res.statusCode).toBe(200);
+    expect(res.body.paths['/api/procurement/purchase-orders']).toBeDefined();
+    expect(res.body.paths['/api/approvals/requests/{id}/act']).toBeDefined();
+  });
+
+  test('Module 7 Procurement: partial goods receipt rejects over-receiving and pending POs (409)', async () => {
+    const token = makeToken(1, 1, 'admin', 'admin');
+    let rolledBack = false;
+
+    pool.getConnection = async () => ({
+      beginTransaction: async () => {},
+      execute: async (sql) => {
+        if (sql.includes('FROM purchase_orders')) {
+          return [[{ purchase_order_id: 2, po_number: 'PO-2025-0002', warehouse_id: 1, status: 'partially_received' }]];
+        }
+        if (sql.includes('FROM purchase_order_items')) {
+          return [[{ po_item_id: 2, product_id: 6, ordered_quantity: 10, received_quantity: 4 }]];
+        }
+        return [[]];
+      },
+      query: async (sql) => {
+        if (sql.includes('FROM products')) return [[{ product_id: 6, stock_quantity: 5 }]];
+        if (sql.includes('FROM warehouse_stock')) return [[{ warehouse_stock_id: 9, product_id: 6, quantity_on_hand: 5 }]];
+        return [[]];
+      },
+      commit: async () => {},
+      rollback: async () => {
+        rolledBack = true;
+      },
+      release: () => {}
+    });
+
+    const res = await request(app)
+      .post('/api/procurement/purchase-orders/2/receive')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ items: [{ poItemId: 2, quantityReceived: 7 }] });
+
+    expect(res.statusCode).toBe(409);
+    expect(res.body.message).toMatch(/remaining ordered quantity is 6/i);
+    expect(rolledBack).toBe(true);
+  });
+
+  test('Module 7 Procurement: supplier payment rejects exceeding remaining PO balance (409)', async () => {
+    const token = makeToken(1, 1, 'admin', 'admin');
+    let rolledBack = false;
+
+    pool.getConnection = async () => ({
+      beginTransaction: async () => {},
+      execute: async () => [[{ purchase_order_id: 2, status: 'partially_received', total_amount: 80000, paid_amount: 50000 }]],
+      commit: async () => {},
+      rollback: async () => {
+        rolledBack = true;
+      },
+      release: () => {}
+    });
+
+    const res = await request(app)
+      .patch('/api/procurement/purchase-orders/2/payment')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ supplierInvoiceNumber: 'SUP-INV-204', paymentAmount: 40000 });
+
+    expect(res.statusCode).toBe(409);
+    expect(res.body.message).toMatch(/remaining PO balance \(30000\)/i);
+    expect(rolledBack).toBe(true);
+  });
+
+  test('Module 8 Approvals: multi-level approval advances level 1 -> 2, and rejection requires comment', async () => {
+    const token = makeToken(1, 1, 'admin', 'admin');
+
+    // Rejection without reason returns 400
+    const badReject = await request(app)
+      .post('/api/approvals/requests/2/act')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ decision: 'REJECTED', comment: '' });
+    expect(badReject.statusCode).toBe(400);
+
+    // Level 1 approval on a 2-level request advances current_level to 2 and stays pending
+    let updatedStatus = null;
+    let updatedLevel = null;
+    pool.getConnection = async () => ({
+      beginTransaction: async () => {},
+      execute: async (sql, params) => {
+        if (sql.includes('FROM approval_requests')) {
+          return [[{ request_id: 2, entity_type: 'purchase_order', entity_id: 3, current_level: 1, required_levels: 2, status: 'pending' }]];
+        }
+        if (sql.includes('UPDATE approval_requests')) {
+          updatedStatus = params[0];
+          updatedLevel = params[1];
+          return [{ affectedRows: 1 }];
+        }
+        return [{ insertId: 10 }];
+      },
+      commit: async () => {},
+      rollback: async () => {},
+      release: () => {}
+    });
+
+    pool.execute = async (sql) => {
+      if (sql.includes('FROM users u')) return [[ORG1_ADMIN_ROW]];
+      if (sql.includes('FROM approval_requests ar')) {
+        return [[{ requestId: 2, currentLevel: 2, requiredLevels: 2, status: 'pending', entityType: 'purchase_order', entityId: 3 }]];
+      }
+      return [[]];
+    };
+
+    const okRes = await request(app)
+      .post('/api/approvals/requests/2/act')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ decision: 'APPROVED', comment: 'L1 finance check passed' });
+
+    expect(okRes.statusCode).toBe(200);
+    expect(updatedStatus).toBe('pending');
+    expect(updatedLevel).toBe(2);
+    expect(okRes.body.data.currentLevel).toBe(2);
+  });
 });
